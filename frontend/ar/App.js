@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { APP_CONFIG } from "./config.js?v=reticle-rollback-all-20260914";
 import { ArCapabilityDetector, ARLaunchMode } from "./ArCapabilityDetector.js";
 import { ArLauncher } from "./ArLauncher.js";
-import { SceneManager } from "./SceneManager.js?v=info-board-light-20260913";
+import { SceneManager } from "./SceneManager.js?v=xr-context-20261215";
 import { ARSessionManager } from "./ARSessionManager.js";
 import { IOSWebSLAMPlacementBackend } from "./IOSWebSLAMPlacementBackend.js?v=ios-diagnostics-20260914";
 import { IOSWebTrackingDiagnostics } from "./IOSWebTrackingDiagnostics.js?v=ios-diagnostics-20260914";
@@ -347,7 +347,8 @@ export class ARApp {
   }
 
   async init() {
-    await this.sceneManager.initialize();
+    const capability = await this.arLauncher.detectCapabilities();
+    await this.sceneManager.initialize({ xrCompatible: capability.mode === ARLaunchMode.WEBXR });
     this.sceneManager.getCanvasElement().addEventListener("pointerup", this.handleCanvasPlacement);
     await this.loadSiteConfiguration();
 
@@ -406,7 +407,6 @@ export class ARApp {
     this.syncObjectTransformEditor();
     this.syncInfoBoardEditor();
 
-    const capability = await this.arLauncher.detectCapabilities();
     const arAvailable = capability.mode !== ARLaunchMode.UNSUPPORTED;
     const supportMessage = capability.message;
     this.ui.setSupportState(arAvailable, supportMessage);
@@ -2366,7 +2366,7 @@ export class ARApp {
     this.headingService.dispose();
     this.iosTrackingDiagnostics.stop();
     this.iosPlacementBackend.dispose();
-    this.sceneManager.getCanvasElement().removeEventListener("pointerup", this.handleCanvasPlacement);
+    this.sceneManager.getCanvasElement()?.removeEventListener("pointerup", this.handleCanvasPlacement);
 
     if (this.placementController) {
       this.placementController.dispose();

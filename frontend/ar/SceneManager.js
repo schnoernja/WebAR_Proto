@@ -41,11 +41,7 @@ export class SceneManager {
       APP_CONFIG.renderer.near,
       APP_CONFIG.renderer.far
     );
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: true,
-      powerPreference: "high-performance"
-    });
+    this.renderer = null;
     this.controls = null;
     this.fallbackStage = null;
     this.isARMode = false;
@@ -55,10 +51,26 @@ export class SceneManager {
     this.handleResize = this.handleResize.bind(this);
   }
 
-  async initialize() {
+  async initialize({ xrCompatible = false } = {}) {
     if (!this.container) {
       throw new Error("Render container '#render-root' wurde nicht gefunden.");
     }
+
+    const rendererOptions = {
+      antialias: true,
+      alpha: true,
+      powerPreference: "high-performance"
+    };
+    if (xrCompatible) {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("webgl2", { ...rendererOptions, xrCompatible: true });
+      if (context && !context.isContextLost()) {
+        canvas.style.display = "block";
+        rendererOptions.canvas = canvas;
+        rendererOptions.context = context;
+      }
+    }
+    this.renderer = new THREE.WebGLRenderer(rendererOptions);
 
     this.renderer.xr.enabled = true;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -518,7 +530,7 @@ export class SceneManager {
 
   dispose() {
     window.removeEventListener("resize", this.handleResize);
-    this.renderer.setAnimationLoop(null);
+    this.renderer?.setAnimationLoop(null);
     this.stopCameraVideo();
     this.infoBoardManager.dispose();
 
@@ -530,6 +542,6 @@ export class SceneManager {
       disposeObject3D(this.fallbackStage);
     }
 
-    this.renderer.dispose();
+    this.renderer?.dispose();
   }
 }

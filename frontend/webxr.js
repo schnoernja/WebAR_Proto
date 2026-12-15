@@ -1,4 +1,4 @@
-import { ARApp } from "./ar/App.js?v=ki-messe-20261006";
+import { ARApp } from "./ar/App.js?v=xr-context-20261215";
 
 const app = new ARApp();
 

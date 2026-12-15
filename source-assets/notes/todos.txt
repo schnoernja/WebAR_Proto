@@ -1,3 +1,24 @@
+Todos v. Treffen mit Hannover:
+
+- Supportete Geräte u Androidversionen raussuchen
+- Mini-3D Modell zum Zoomen und Drehen. Extra Funktione
+- Neues Design umsetzen wenn abgesegnet
+- Browsersupport 
+Firefox Android u Iphone
+Opera Android u Iphone
+Brave Android u Iphone
+Edge Iphone 
+Chrome Android u Iphone
+Safari Android u Iphone
+Samsung Internet Android u Iphone
+
+ab 15.12.2026
+- Fehler bei Chrome (159.0.8154.58): kann AR nicht öffnen auf Handy, nichts am Code geändert
+- Fehler bei Chrome Beta (160xxx): kann AR nicht geöffnet werden. 
+Es konnte keine spezifische fehlerbehaftete Version ausgemacht werden
+
+- Stabiliserung versuchen zu überarbeiten als Beispiel dies: https://immersive-web.github.io/webxr-samples/immersive-ar-session.html
+
 Impressum hinzufügen (Flaticon, 3D Modelle etc verlinken)
 3D Modelle ordentlich in Impressum hinterlegen, Icons beachten, Daten (Klima) beachten
 

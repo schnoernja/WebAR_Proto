@@ -5,6 +5,7 @@ import test from "node:test";
 import { ArCapabilityDetector, ARLaunchMode } from "../ar/ArCapabilityDetector.js";
 import { ArLauncher } from "../ar/ArLauncher.js";
 import { GeoLocationService } from "../ar/GeoLocationService.js";
+import { SceneManager } from "../ar/SceneManager.js";
 import { SiteLoader } from "../ar/geo/SiteLoader.js";
 import {
   IOSWebSLAMPlacementBackend,
@@ -14,6 +15,54 @@ import {
   computeVideoProcessingDelta,
   isIOSWebTrackingDiagnosticsEnabled
 } from "../ar/IOSWebTrackingDiagnostics.js";
+
+test("WebXR fordert beim Erstellen des Grafikkontexts XR-Kompatibilität an", async (t) => {
+  const contextRequests = [];
+  const fallbackReached = new Error("Ende des Tests am regulären WebGL-Renderer");
+  const suppliedContextReached = new Error("Three.js hat den vorbereiteten Kontext übernommen");
+  let xrContext = null;
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      createElement(tag) {
+        assert.equal(tag, "canvas");
+        return {
+          style: {},
+          getContext(type, options) {
+            contextRequests.push([type, options.xrCompatible]);
+            return xrContext;
+          }
+        };
+      },
+      createElementNS() {
+        throw fallbackReached;
+      }
+    }
+  });
+  t.after(() => {
+    if (previousDocument) {
+      Object.defineProperty(globalThis, "document", previousDocument);
+    } else {
+      delete globalThis.document;
+    }
+  });
+
+  const initialize = async (options) => new SceneManager({ container: {} }).initialize(options);
+  await assert.rejects(initialize({ xrCompatible: true }), fallbackReached);
+  assert.deepEqual(contextRequests, [["webgl2", true]]);
+
+  await assert.rejects(initialize(), fallbackReached);
+  assert.equal(contextRequests.length, 1);
+
+  xrContext = {
+    isContextLost: () => false,
+    getContextAttributes() {
+      throw suppliedContextReached;
+    }
+  };
+  await assert.rejects(initialize({ xrCompatible: true }), suppliedContextReached);
+});
 
 function createCapabilityEnvironment({ webXRSupported = false, ios = true, safari = true } = {}) {
   const navigatorRef = {
