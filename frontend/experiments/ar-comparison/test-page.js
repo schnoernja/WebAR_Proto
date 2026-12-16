@@ -16,11 +16,14 @@ const controls = document.querySelector("#controls");
 const canvas = document.querySelector("#render");
 const feed = document.querySelector("#camera-feed");
 const gate = createPlacementGate();
+const frameInterval = 1000 / 30;
 let session;
 let view;
+let scenario;
 let containsPoint;
 let cameraYaw;
 let frame;
+let nextUpdateAt = 0;
 let planes = new Map();
 let trackingAt = -Infinity;
 let yaw = 0;
@@ -53,34 +56,49 @@ function currentFloorHit(now) {
 }
 
 function update(now) {
+  frame = requestAnimationFrame(update);
+  if (now < nextUpdateAt - 1) return;
+  nextUpdateAt = now + frameInterval;
+
   const tracking = now - trackingAt <= 250;
   if (gate.anchor) {
-    view.setAnchor(undefined, yaw, tracking);
-    showStatus(tracking ? "" : "Tracking unterbrochen. Richte die Kamera wieder auf die platzierte Stelle.");
+    view.setAnchor(undefined, yaw, tracking && modelReady);
+    if (modelReady) {
+      showStatus(tracking ? "" : "Tracking unterbrochen. Richte die Kamera wieder auf die platzierte Stelle.");
+    }
   } else {
     const hit = currentFloorHit(now);
-    const ready = gate.update(hit, now) && modelReady;
+    const ready = gate.update(hit, now);
     view.showReticle(hit?.position, ready);
     placeButton.disabled = !ready;
-    if (modelReady) {
-      showStatus(ready ? "Tippe auf den grünen Kreis." : "Schwenke die Kamera langsam über den Boden.");
-    }
+    showStatus(ready ? "Tippe auf den grünen Kreis." : "Schwenke die Kamera langsam über den Boden.");
   }
   view.render();
-  frame = requestAnimationFrame(update);
 }
 
-function place() {
+async function place() {
   if (placeButton.disabled || gate.anchor) return;
   // Recheck the latest hit at tap time. An expired or moved target cannot be placed.
   const now = performance.now();
   if (!gate.update(currentFloorHit(now), now)) return;
   const anchor = gate.place();
   yaw = cameraYaw(session.cameraPose.quaternion);
-  view.setAnchor(anchor, yaw, true);
+  view.setAnchor(anchor, yaw, modelReady);
   view.showReticle();
   placeButton.hidden = true;
   resetButton.hidden = false;
+  if (modelReady) return;
+
+  resetButton.disabled = true;
+  showStatus(`${scenario.label}: Anker gesetzt. 3D-Modell wird geladen …`);
+  try {
+    await view.load(scenario);
+    if (stopped) return;
+    modelReady = true;
+    resetButton.disabled = false;
+  } catch (error) {
+    if (!stopped) showError(error);
+  }
 }
 
 function stop() {
@@ -90,6 +108,15 @@ function stop() {
   session = undefined;
   view?.dispose();
   view = undefined;
+}
+
+function showError(error) {
+  stop();
+  canvas.hidden = feed.hidden = true;
+  showStatus(error.message);
+  placeButton.hidden = resetButton.hidden = true;
+  controls.hidden = false;
+  stopButton.textContent = "Neu laden";
 }
 
 canvas.addEventListener("click", (event) => {
@@ -152,6 +179,11 @@ async function initialize() {
       showStatus("Kamera und Tracking werden gestartet …");
       const activeSession = new sdk.ViroArSession({
         sceneApi: view.sceneApi,
+        feedWidth: 640,
+        feedHeight: 480,
+        captureWidth: 480,
+        captureHeight: 360,
+        maxFrameRate: 30,
         detectPlanes: true,
         hideContentWhenLost: false,
         onAnchorsUpdated: (anchors) => { planes = new Map(anchors.map((plane) => [plane.id, plane])); },
@@ -166,19 +198,10 @@ async function initialize() {
         activeSession.stop();
         return;
       }
-      const scenario = scenarios.find(({ id }) => id === scenarioInput.value);
-      showStatus(`${scenario.label}: 3D-Modell lädt. Du kannst den Boden schon mit der Kamera erfassen.`);
+      scenario = scenarios.find(({ id }) => id === scenarioInput.value);
       frame = requestAnimationFrame(update);
-      await activeView.load(scenario);
-      if (stopped) return;
-      modelReady = true;
     } catch (error) {
-      stop();
-      canvas.hidden = feed.hidden = true;
-      showStatus(error.message);
-      placeButton.hidden = true;
-      controls.hidden = false;
-      stopButton.textContent = "Neu laden";
+      if (!stopped) showError(error);
     }
   }, { once: true });
 }

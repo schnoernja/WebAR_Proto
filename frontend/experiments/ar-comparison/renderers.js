@@ -41,7 +41,7 @@ function createRingGeometry() {
 }
 
 export async function createViroView(sdk, canvas) {
-  const renderer = await sdk.ViroWebRenderer.create({ canvas });
+  const renderer = await sdk.ViroWebRenderer.create({ canvas, maxPixelRatio: 1 });
   const sceneApi = renderer.scene;
   const root = sceneApi.getRootNode();
   const reticle = sceneApi.createNode();
@@ -72,6 +72,9 @@ export async function createViroView(sdk, canvas) {
   sceneApi.setLightDirection(directional, -0.5, -1, -0.3);
   sceneApi.setLightIntensity(directional, 650);
   sceneApi.addLightToNode(root, directional);
+  let reticleVisible = false;
+  let reticleReady;
+  let anchorVisible = false;
 
   return {
     sceneApi,
@@ -91,14 +94,24 @@ export async function createViroView(sdk, canvas) {
       sceneApi.setNodeScale(transform, scenario.scale, scenario.scale, scenario.scale);
     },
     showReticle(position, ready) {
-      sceneApi.setNodeVisible(reticle, Boolean(position));
+      const visible = Boolean(position);
+      if (reticleVisible !== visible) {
+        sceneApi.setNodeVisible(reticle, visible);
+        reticleVisible = visible;
+      }
       if (position) {
         sceneApi.setNodePosition(reticle, position[0], position[1] + 0.006, position[2]);
-        sceneApi.setMaterialDiffuseColor(material, ...(ready ? [0.02, 0.8, 0.37, 1] : [1, 0.7, 0.12, 1]));
+        if (reticleReady !== ready) {
+          sceneApi.setMaterialDiffuseColor(material, ...(ready ? [0.02, 0.8, 0.37, 1] : [1, 0.7, 0.12, 1]));
+          reticleReady = ready;
+        }
       }
     },
     setAnchor(position, yaw, visible) {
-      sceneApi.setNodeVisible(anchor, visible);
+      if (anchorVisible !== visible) {
+        sceneApi.setNodeVisible(anchor, visible);
+        anchorVisible = visible;
+      }
       if (position) {
         sceneApi.setNodePosition(anchor, ...position);
         sceneApi.setNodeRotation(anchor, 0, THREE.MathUtils.radToDeg(yaw), 0);
@@ -110,8 +123,7 @@ export async function createViroView(sdk, canvas) {
 }
 
 export function createThreeView(canvas, feed) {
-  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false });
   const camera = new THREE.PerspectiveCamera();
   const scene = new THREE.Scene();
   const ring = new THREE.Mesh(createRingGeometry(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
@@ -125,6 +137,7 @@ export function createThreeView(canvas, feed) {
   const context = feed.getContext("2d", { alpha: false });
   let intrinsics;
   let size;
+  let overlayDrawn = false;
 
   function resize() {
     const width = canvas.clientWidth;
@@ -147,6 +160,7 @@ export function createThreeView(canvas, feed) {
   // Use ViroArSession's camera and IMU pipeline with its pinned scene API contract.
   const sceneApi = {
     initAR() {},
+    setMaxFrameRate() {},
     createSourceTexture: () => 1,
     arSetCameraBackground() {},
     destroyTexture() {},
@@ -200,8 +214,11 @@ export function createThreeView(canvas, feed) {
       }
     },
     render() {
+      const hasOverlay = ring.visible || anchor.visible;
+      if (!hasOverlay && !overlayDrawn) return;
       resize();
       renderer.render(scene, camera);
+      overlayDrawn = hasOverlay;
     },
     dispose() {
       ring.geometry.dispose();
