@@ -1,0 +1,178 @@
+import * as THREE from "three";
+import { GLTFLoader } from "../../vendor/three/examples/jsm/loaders/GLTFLoader.js";
+
+function createRingGeometry() {
+  const ring = new THREE.RingGeometry(0.13, 0.16, 48);
+  ring.rotateX(-Math.PI / 2);
+  return ring;
+}
+
+export async function createViroView(sdk, canvas) {
+  const renderer = await sdk.ViroWebRenderer.create({ canvas });
+  const sceneApi = renderer.scene;
+  const root = sceneApi.getRootNode();
+  const reticle = sceneApi.createNode();
+  const anchor = sceneApi.createNode();
+  const transform = sceneApi.createNode();
+  const model = sceneApi.createNode();
+  sceneApi.addChildNode(root, reticle);
+  sceneApi.addChildNode(root, anchor);
+  sceneApi.addChildNode(anchor, transform);
+  sceneApi.addChildNode(transform, model);
+  sceneApi.setNodeVisible(reticle, false);
+  sceneApi.setNodeVisible(anchor, false);
+
+  const ring = createRingGeometry();
+  const geometry = sceneApi.createGeometry(
+    ring.attributes.position.array, ring.attributes.normal.array, ring.attributes.uv.array,
+    Uint32Array.from(ring.index.array)
+  );
+  ring.dispose();
+  const material = sceneApi.createMaterial();
+  sceneApi.setMaterialLightingModel(material, sdk.ViroLightingModel.Constant);
+  sceneApi.setGeometryMaterial(geometry, material);
+  sceneApi.setNodeGeometry(reticle, geometry);
+  const ambient = sceneApi.createLight(sdk.ViroLightType.Ambient);
+  sceneApi.setLightIntensity(ambient, 850);
+  sceneApi.addLightToNode(root, ambient);
+  const directional = sceneApi.createLight(sdk.ViroLightType.Directional);
+  sceneApi.setLightDirection(directional, -0.5, -1, -0.3);
+  sceneApi.setLightIntensity(directional, 650);
+  sceneApi.addLightToNode(root, directional);
+
+  return {
+    sceneApi,
+    async load(scenario) {
+      const { x, y, z } = scenario.position;
+      const response = await fetch(scenario.asset);
+      if (!response.ok || !await renderer.loadModel(
+        model, new Uint8Array(await response.arrayBuffer()), sdk.ViroModelFormat.GLB
+      )) {
+        throw new Error("Das GLB-Modell konnte in Viro nicht geladen werden.");
+      }
+      const bounds = sceneApi.getNodeBoundingBox(model);
+      if (!bounds) throw new Error("Viro konnte die Modellgrenzen nicht ermitteln.");
+      sceneApi.setNodePosition(model, -(bounds.minX + bounds.maxX) / 2, -bounds.minY, -(bounds.minZ + bounds.maxZ) / 2);
+      sceneApi.setNodePosition(transform, x, y, z);
+      sceneApi.setNodeRotation(transform, 0, scenario.rotation, 0);
+      sceneApi.setNodeScale(transform, scenario.scale, scenario.scale, scenario.scale);
+    },
+    showReticle(position, ready) {
+      sceneApi.setNodeVisible(reticle, Boolean(position));
+      if (position) {
+        sceneApi.setNodePosition(reticle, position[0], position[1] + 0.006, position[2]);
+        sceneApi.setMaterialDiffuseColor(material, ...(ready ? [0.02, 0.8, 0.37, 1] : [1, 0.7, 0.12, 1]));
+      }
+    },
+    setAnchor(position, yaw, visible) {
+      sceneApi.setNodeVisible(anchor, visible);
+      if (position) {
+        sceneApi.setNodePosition(anchor, ...position);
+        sceneApi.setNodeRotation(anchor, 0, THREE.MathUtils.radToDeg(yaw), 0);
+      }
+    },
+    render() {},
+    dispose: () => renderer.dispose()
+  };
+}
+
+export function createThreeView(canvas, feed) {
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const camera = new THREE.PerspectiveCamera();
+  const scene = new THREE.Scene();
+  const ring = new THREE.Mesh(createRingGeometry(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const anchor = new THREE.Group();
+  const transform = new THREE.Group();
+  const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+  sun.position.set(3, 5, 2);
+  anchor.add(transform);
+  scene.add(ring, anchor, sun, new THREE.HemisphereLight(0xffffff, 0xaaaaaa, 1.5));
+  ring.visible = anchor.visible = false;
+  const context = feed.getContext("2d", { alpha: false });
+  let intrinsics;
+  let size;
+
+  function resize() {
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (!intrinsics || !width || !height || (size?.width === width && size.height === height)) return;
+    size = { width, height };
+    const { fx, fy, cx, cy, w, h } = intrinsics;
+    const displayScale = Math.max(width / w, height / h);
+    const cropX = (w * displayScale - width) / 2;
+    const cropY = (h * displayScale - height) / 2;
+    const left = (cx * displayScale - cropX) / (fx * displayScale);
+    const top = (cy * displayScale - cropY) / (fy * displayScale);
+    const near = 0.02;
+    camera.projectionMatrix.makePerspective(-left * near, (width / (fx * displayScale) - left) * near,
+      top * near, (top - height / (fy * displayScale)) * near, near, 250);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    renderer.setSize(width, height, false);
+  }
+
+  // Use ViroArSession's camera and IMU pipeline with its pinned scene API contract.
+  const sceneApi = {
+    initAR() {},
+    createSourceTexture: () => 1,
+    arSetCameraBackground() {},
+    destroyTexture() {},
+    updateTextureFromPlanes: () => false,
+    updateTextureFromSource(_texture, source) {
+      const width = source.videoWidth || source.displayWidth || source.width;
+      const height = source.videoHeight || source.displayHeight || source.height;
+      if (!width || !height) return;
+      if (feed.width !== width || feed.height !== height) {
+        feed.width = width;
+        feed.height = height;
+      }
+      context.drawImage(source, 0, 0, feed.width, feed.height);
+    },
+    arSetCameraIntrinsics(fx, fy, cx, cy, w, h) {
+      intrinsics = { fx, fy, cx, cy, w, h };
+      size = undefined;
+      return true;
+    },
+    arSetPose(qx, qy, qz, qw, x, y, z) {
+      camera.position.set(x, y, z);
+      camera.quaternion.set(qx, qy, qz, qw);
+    }
+  };
+  return {
+    sceneApi,
+    async load(scenario) {
+      const { scene: model } = await new GLTFLoader().loadAsync(scenario.asset);
+      const bounds = new THREE.Box3().setFromObject(model, true);
+      if (bounds.isEmpty()) throw new Error("Das GLB-Modell enthält keine Geometrie.");
+      const center = bounds.getCenter(new THREE.Vector3());
+      model.position.sub(new THREE.Vector3(center.x, bounds.min.y, center.z));
+      transform.position.copy(scenario.position);
+      transform.rotation.y = THREE.MathUtils.degToRad(scenario.rotation);
+      transform.scale.setScalar(scenario.scale);
+      transform.add(model);
+    },
+    showReticle(position, ready) {
+      ring.visible = Boolean(position);
+      if (position) {
+        ring.position.set(position[0], position[1] + 0.006, position[2]);
+        ring.material.color.setHex(ready ? 0x06cc5e : 0xffb31f);
+      }
+    },
+    setAnchor(position, yaw, visible) {
+      anchor.visible = visible;
+      if (position) {
+        anchor.position.fromArray(position);
+        anchor.rotation.y = yaw;
+      }
+    },
+    render() {
+      resize();
+      renderer.render(scene, camera);
+    },
+    dispose() {
+      ring.geometry.dispose();
+      ring.material.dispose();
+      renderer.dispose();
+    }
+  };
+}
