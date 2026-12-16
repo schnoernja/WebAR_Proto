@@ -1,0 +1,34 @@
+Bedienungshilfe für Nutzer
+
+Android und Chrome: WebAR startet trotz Kameraabfrage nicht
+
+Wenn nach „AR starten“ kein Kamerabild erscheint oder Chrome meldet
+„The specified session configuration is not supported“, prüfe die
+Kamerafreigabe in Android und die Website-Berechtigungen in Chrome:
+
+1. Öffne auf deinem Handy die Android-Einstellungen. Gehe zu
+   Apps → Chrome → Berechtigungen → Kamera und wähle
+   „Nur während der Nutzung der App zulassen“.
+2. Prüfe in Chrome die separate Berechtigung „Augmented Reality“
+   für die WebAR-Seite. Du findest sie unter ⋮ → Einstellungen →
+   Website-Einstellungen → Alle Websites. Wähle die Adresse aus,
+   auf der du WebAR geöffnet hast.
+3. Falls AR trotz „Zulassen“ weiterhin nicht startet, wähle für
+   diese Website „Berechtigungen zurücksetzen“, sofern verfügbar.
+   Fehlt die Schaltfläche, öffne „Augmented Reality“ und wähle
+   „Nachfragen“ oder „Standard“, falls angeboten.
+4. Öffne die WebAR-Seite erneut in Chrome und lade sie neu.
+   Tippe auf „AR starten“. Falls Chrome für die Website nach dem
+   Kamerazugriff fragt, tippe auf „Zulassen“. Ist die Kamera für
+   die Website blockiert, prüfe die Berechtigungen über das Symbol
+   links neben der Adressleiste.
+   Bestätige auch eine AR-Abfrage, falls sie erscheint.
+5. Prüfe, ob das Kamerabild erscheint und du ein Modell auf einer
+   erkannten Fläche platzieren kannst. Wenn der Start weiterhin
+   scheitert, notiere die genaue Fehlermeldung, das Handymodell
+   und die Chrome-Version.
+
+Der Ablauf über die AR-Berechtigung der Website hat auf einem
+Google Pixel 9 Pro XL mit Chrome 159.0.8154.58 beim erneuten Start
+geholfen. Der Popup-Blocker kann eingeschaltet bleiben. Die
+Fehlermeldung kann auch andere Ursachen haben.

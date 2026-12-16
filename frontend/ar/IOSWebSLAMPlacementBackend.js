@@ -243,6 +243,25 @@ export class IOSWebSLAMPlacementBackend {
     });
   }
 
+  async prepareCompatibleEngine() {
+    const xr8 = await this.prepare();
+
+    if (!xr8.XrController || !xr8.XrConfig || typeof xr8.run !== "function") {
+      throw new Error("Die geladene AR-Engine stellt die benötigten Schnittstellen nicht bereit.");
+    }
+
+    const allowedDevices = xr8.XrConfig.device().MOBILE;
+    if (
+      xr8.XrDevice &&
+      typeof xr8.XrDevice.isDeviceBrowserCompatible === "function" &&
+      !xr8.XrDevice.isDeviceBrowserCompatible({ allowedDevices })
+    ) {
+      throw new Error("Dieses Gerät oder dieser Browser erfüllt die AR-Anforderungen nicht.");
+    }
+
+    return { xr8, allowedDevices };
+  }
+
   async start({ videoElement } = {}) {
     if (this.active) {
       return true;
@@ -260,20 +279,7 @@ export class IOSWebSLAMPlacementBackend {
     this.lastNormalTrackingAtMs = null;
     this.resetSurfaceReadiness();
     this.placed = false;
-    const xr8 = await this.prepare();
-
-    if (!xr8.XrController || !xr8.XrConfig || typeof xr8.run !== "function") {
-      throw new Error("Die geladene AR-Engine stellt die benötigten Schnittstellen nicht bereit.");
-    }
-
-    const allowedDevices = xr8.XrConfig.device().MOBILE;
-    if (
-      xr8.XrDevice &&
-      typeof xr8.XrDevice.isDeviceBrowserCompatible === "function" &&
-      !xr8.XrDevice.isDeviceBrowserCompatible({ allowedDevices })
-    ) {
-      throw new Error("Dieses Gerät oder dieser Browser erfüllt die AR-Anforderungen nicht.");
-    }
+    const { xr8, allowedDevices } = await this.prepareCompatibleEngine();
 
     xr8.XrController.configure({
       disableWorldTracking: false,

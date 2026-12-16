@@ -83,6 +83,7 @@ function createCapabilityEnvironment({ webXRSupported = false, ios = true, safar
   };
   return {
     navigatorRef,
+    checkWebTracking: async () => true,
     windowRef: {
       isSecureContext: true,
       WebAssembly,
@@ -97,16 +98,20 @@ function createCapabilityEnvironment({ webXRSupported = false, ios = true, safar
 }
 
 test("WebXR-Unterstützung behält unabhängig vom Gerät Priorität", async () => {
-  const detector = new ArCapabilityDetector(createCapabilityEnvironment({ webXRSupported: true }));
+  const environment = createCapabilityEnvironment({ webXRSupported: true, ios: false });
+  let webTrackingChecks = 0;
+  environment.checkWebTracking = async () => { webTrackingChecks += 1; return true; };
+  const detector = new ArCapabilityDetector(environment);
   const result = await detector.detect();
   assert.equal(result.mode, ARLaunchMode.WEBXR);
+  assert.equal(webTrackingChecks, 0);
 });
 
 test("iOS-Safari ohne immersive-ar wählt das Web-Tracking-Backend", async () => {
   const detector = new ArCapabilityDetector(createCapabilityEnvironment());
   const result = await detector.detect();
-  assert.equal(result.mode, ARLaunchMode.IOS_WEB_TRACKING);
-  assert.equal(result.iosWebTrackingSupported, true);
+  assert.equal(result.mode, ARLaunchMode.WEB_TRACKING);
+  assert.equal(result.webTrackingSupported, true);
 });
 
 test("iOS-WebView mit den benötigten Fähigkeiten nutzt denselben Trackingpfad", async () => {
@@ -114,15 +119,44 @@ test("iOS-WebView mit den benötigten Fähigkeiten nutzt denselben Trackingpfad"
     createCapabilityEnvironment({ ios: true, safari: false, webXRSupported: false })
   );
   const result = await detector.detect();
-  assert.equal(result.mode, ARLaunchMode.IOS_WEB_TRACKING);
+  assert.equal(result.mode, ARLaunchMode.WEB_TRACKING);
 });
 
-test("nicht unterstützte Browser erhalten keine sichtbare Plattformauswahl", async () => {
-  const detector = new ArCapabilityDetector(
-    createCapabilityEnvironment({ ios: false, safari: false, webXRSupported: false })
-  );
-  const result = await detector.detect();
+test("Firefox für Android ohne WebXR startet über das kompatible Web-Tracking-Backend", async () => {
+  const environment = createCapabilityEnvironment({ ios: false, webXRSupported: false });
+  environment.navigatorRef.userAgent = "Mozilla/5.0 (Android 16; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0";
+  delete environment.navigatorRef.xr;
+  const launcher = new ArLauncher({ capabilityDetector: new ArCapabilityDetector(environment) });
+  assert.equal((await launcher.detectCapabilities()).mode, "web-tracking");
+  const result = await launcher.launch({
+    startWebXR: async () => assert.fail("WebXR darf ohne Unterstützung nicht starten"),
+    startWebTracking: async () => true
+  });
+  assert.equal(result.started, true);
+});
+
+test("fehlende Kamera-API verhindert das Laden der Web-Tracking-Engine", async () => {
+  const environment = createCapabilityEnvironment({ ios: false, webXRSupported: false });
+  delete environment.navigatorRef.mediaDevices;
+  let webTrackingChecks = 0;
+  environment.checkWebTracking = async () => { webTrackingChecks += 1; return true; };
+  const result = await new ArCapabilityDetector(environment).detect();
   assert.equal(result.mode, ARLaunchMode.UNSUPPORTED);
+  assert.equal(webTrackingChecks, 0);
+});
+
+test("bei inkompatibler oder nicht ladbarer Web-Tracking-Engine bleibt AR deaktiviert", async (t) => {
+  const environment = createCapabilityEnvironment({ ios: false, webXRSupported: false });
+  environment.checkWebTracking = async () => false;
+  assert.equal((await new ArCapabilityDetector(environment).detect()).mode, ARLaunchMode.UNSUPPORTED);
+
+  const warning = t.mock.method(console, "warn", () => {});
+  const loadError = new Error("Die AR-Engine konnte nicht geladen werden.");
+  environment.checkWebTracking = async () => { throw loadError; };
+  const result = await new ArCapabilityDetector(environment).detect();
+  assert.equal(result.mode, ARLaunchMode.UNSUPPORTED);
+  assert.match(result.message, /AR-Engine konnte nicht geladen werden/);
+  assert.equal(warning.mock.calls[0]?.arguments[1], loadError);
 });
 
 test("Launcher startet ausschließlich das automatisch gewählte Backend", async () => {
@@ -130,16 +164,27 @@ test("Launcher startet ausschließlich das automatisch gewählte Backend", async
   let iosStarts = 0;
   const launcher = new ArLauncher({
     capabilityDetector: {
-      getLastResult: () => ({ mode: ARLaunchMode.IOS_WEB_TRACKING })
+      getLastResult: () => ({ mode: ARLaunchMode.WEB_TRACKING })
     }
   });
   const result = await launcher.launch({
     startWebXR: async () => { webXRStarts += 1; return true; },
-    startIOSWebTracking: async () => { iosStarts += 1; return true; }
+    startWebTracking: async () => { iosStarts += 1; return true; }
   });
   assert.equal(result.started, true);
   assert.equal(webXRStarts, 0);
   assert.equal(iosStarts, 1);
+});
+
+test("ein fehlgeschlagener WebXR-Start wechselt nicht automatisch zur anderen Engine", async () => {
+  const launcher = new ArLauncher({
+    capabilityDetector: { getLastResult: () => ({ mode: ARLaunchMode.WEBXR }) }
+  });
+  const result = await launcher.launch({
+    startWebXR: async () => false,
+    startWebTracking: async () => assert.fail("Ein Engine-Wechsel braucht eine neue Nutzeraktion")
+  });
+  assert.deepEqual(result, { mode: ARLaunchMode.WEBXR, started: false });
 });
 
 class Vector3 {
@@ -175,6 +220,9 @@ function createBackendHarness({ cameraFailure = false, hitResults = null } = {})
     trackingReason: "UNDEFINED"
   };
   const xr8 = {
+    XrDevice: {
+      isDeviceBrowserCompatible: ({ allowedDevices }) => allowedDevices === "mobile"
+    },
     XrConfig: {
       camera: () => ({ BACK: "back" }),
       device: () => ({ MOBILE: "mobile" })
@@ -240,6 +288,18 @@ function createBackendHarness({ cameraFailure = false, hitResults = null } = {})
   };
   return { backend, camera, calls, reality };
 }
+
+test("die Kompatibilitätsprüfung startet die 8th-Wall-Kamera noch nicht", async () => {
+  const { backend, calls } = createBackendHarness();
+  await backend.prepareCompatibleEngine();
+  assert.equal(calls.add, 0);
+  assert.equal(calls.run.length, 0);
+
+  await backend.start();
+  assert.equal(calls.run.length, 1);
+  assert.equal(calls.run[0].allowedDevices, "mobile");
+  backend.stop();
+});
 
 test("iOS-Backend nutzt genau einen extern gesteuerten Render-Loop und räumt sauber auf", async () => {
   const { backend, camera, calls, reality } = createBackendHarness();

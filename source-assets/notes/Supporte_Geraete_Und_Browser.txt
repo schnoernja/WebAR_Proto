@@ -1,0 +1,5 @@
+Supported
+
+Nicht Supported
+
+- Firefox für Android – Grund: Der Browser unterstützt den für diese WebAR-Anwendung erforderlichen WebXR-Modus „immersive-ar“ nicht.

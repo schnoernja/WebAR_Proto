@@ -1,10 +1,10 @@
 import * as THREE from "three";
 import { APP_CONFIG } from "./config.js?v=reticle-rollback-all-20260914";
-import { ArCapabilityDetector, ARLaunchMode } from "./ArCapabilityDetector.js";
-import { ArLauncher } from "./ArLauncher.js";
+import { ArCapabilityDetector, ARLaunchMode } from "./ArCapabilityDetector.js?v=web-tracking-android";
+import { ArLauncher } from "./ArLauncher.js?v=web-tracking-android";
 import { SceneManager } from "./SceneManager.js?v=xr-context-20261215";
 import { ARSessionManager } from "./ARSessionManager.js";
-import { IOSWebSLAMPlacementBackend } from "./IOSWebSLAMPlacementBackend.js?v=ios-diagnostics-20260914";
+import { IOSWebSLAMPlacementBackend } from "./IOSWebSLAMPlacementBackend.js?v=web-tracking-android";
 import { IOSWebTrackingDiagnostics } from "./IOSWebTrackingDiagnostics.js?v=ios-diagnostics-20260914";
 import { HitTestManager } from "./HitTestManager.js";
 import { PoseStabilizer } from "./PoseStabilizer.js?v=reticle-rollback-all-20260914";
@@ -300,14 +300,15 @@ export class ARApp {
     this.headingService = new HeadingService();
     this.siteLoader = new SiteLoader();
     this.sensorFusion = new SensorFusion();
-    this.arCapabilityDetector = new ArCapabilityDetector({
-      sessionMode: APP_CONFIG.ar.sessionMode
-    });
     this.iosTrackingDiagnostics = new IOSWebTrackingDiagnostics();
     this.iosPlacementBackend = new IOSWebSLAMPlacementBackend({
       sceneManager: this.sceneManager,
       threeRef: THREE,
       diagnosticsEnabled: this.iosTrackingDiagnostics.enabled
+    });
+    this.arCapabilityDetector = new ArCapabilityDetector({
+      sessionMode: APP_CONFIG.ar.sessionMode,
+      checkWebTracking: async () => Boolean(await this.iosPlacementBackend.prepareCompatibleEngine())
     });
     this.arLauncher = new ArLauncher({
       capabilityDetector: this.arCapabilityDetector
@@ -1076,20 +1077,24 @@ export class ARApp {
     const capability = this.arCapabilityDetector.getLastResult();
     if (
       capability &&
-      capability.isIOS &&
       capability.mode !== ARLaunchMode.WEBXR &&
-      this.selectedPlacementMode === PlacementUIModel.GEO_GLOBAL &&
-      this.siteConfig
+      this.selectedPlacementMode === PlacementUIModel.GEO_GLOBAL
     ) {
-      return this.startIOSBrowserSensorFallback();
+      if (capability.isIOS && this.siteConfig) {
+        return this.startIOSBrowserSensorFallback();
+      }
+      if (capability.mode === ARLaunchMode.WEB_TRACKING) {
+        this.ui.setSessionState(false, "Dieser Geo-Modus benötigt WebXR. Wähle den flächenbasierten AR-Modus.");
+        return false;
+      }
     }
 
     const result = await this.arLauncher.launch({
       startWebXR: () => this.startSelectedWebXRExperience(),
-      startIOSWebTracking: () => this.startIOSWebTrackingExperience()
+      startWebTracking: () => this.startIOSWebTrackingExperience()
     });
 
-    if (result.mode === ARLaunchMode.WEBXR || result.mode === ARLaunchMode.IOS_WEB_TRACKING) {
+    if (result.mode === ARLaunchMode.WEBXR || result.mode === ARLaunchMode.WEB_TRACKING) {
       return result.started;
     }
 

@@ -1,6 +1,6 @@
 export const ARLaunchMode = Object.freeze({
   WEBXR: "webxr",
-  IOS_WEB_TRACKING: "ios-web-tracking",
+  WEB_TRACKING: "web-tracking",
   UNSUPPORTED: "unsupported"
 });
 
@@ -29,17 +29,13 @@ function supportsWasmSimd(windowRef) {
 }
 
 function supportsWebTracking(windowRef, navigatorRef, documentRef) {
-  const canvas = documentRef.createElement("canvas");
-  const hasWebGL = Boolean(
-    canvas.getContext("webgl2") || canvas.getContext("webgl") || canvas.getContext("experimental-webgl")
-  );
   return Boolean(
     windowRef.isSecureContext &&
     supportsWasmSimd(windowRef) &&
     windowRef.DeviceOrientationEvent &&
     navigatorRef.mediaDevices &&
     typeof navigatorRef.mediaDevices.getUserMedia === "function" &&
-    hasWebGL
+    documentRef.createElement("canvas").getContext("webgl2")
   );
 }
 
@@ -48,22 +44,23 @@ export class ArCapabilityDetector {
     navigatorRef = window.navigator,
     documentRef = window.document,
     windowRef = window,
-    sessionMode = "immersive-ar"
+    sessionMode = "immersive-ar",
+    checkWebTracking = async () => false
   } = {}) {
     this.navigator = navigatorRef;
     this.document = documentRef;
     this.window = windowRef;
     this.sessionMode = sessionMode;
+    this.checkWebTracking = checkWebTracking;
     this.lastResult = null;
   }
 
   async detect() {
     const isIOS = isIOSDevice(this.navigator);
     const isSafari = isSafariBrowser(this.navigator);
-    const iosWebTrackingSupported =
-      isIOS && supportsWebTracking(this.window, this.navigator, this.document);
     let webXRSupported = false;
     let webXRError = null;
+    let webTrackingSupported = false;
 
     if (
       this.window.isSecureContext &&
@@ -83,16 +80,24 @@ export class ArCapabilityDetector {
     if (webXRSupported) {
       mode = ARLaunchMode.WEBXR;
       message = "AR ist verfügbar.";
-    } else if (iosWebTrackingSupported) {
-      mode = ARLaunchMode.IOS_WEB_TRACKING;
-      message = "AR ist verfügbar.";
+    } else if (!webXRError && supportsWebTracking(this.window, this.navigator, this.document)) {
+      try {
+        webTrackingSupported = await this.checkWebTracking();
+        if (webTrackingSupported) {
+          mode = ARLaunchMode.WEB_TRACKING;
+          message = "AR ist verfügbar.";
+        }
+      } catch (error) {
+        console.warn("[AR] Web-Tracking konnte nicht vorbereitet werden:", error);
+        message = error instanceof Error ? error.message : "Die AR-Engine konnte nicht vorbereitet werden.";
+      }
     }
 
     this.lastResult = {
       mode,
       message,
       webXRSupported,
-      iosWebTrackingSupported,
+      webTrackingSupported,
       isIOS,
       isSafari,
       webXRError

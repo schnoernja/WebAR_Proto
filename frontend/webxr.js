@@ -1,4 +1,4 @@
-import { ARApp } from "./ar/App.js?v=xr-context-20261215";
+import { ARApp } from "./ar/App.js?v=web-tracking-android";
 
 const app = new ARApp();
 

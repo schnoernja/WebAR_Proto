@@ -1,4 +1,4 @@
-import { ARLaunchMode } from "./ArCapabilityDetector.js";
+import { ARLaunchMode } from "./ArCapabilityDetector.js?v=web-tracking-android";
 
 export class ArLauncher {
   constructor({ capabilityDetector }) {
@@ -9,7 +9,7 @@ export class ArLauncher {
     return this.capabilityDetector.detect();
   }
 
-  async launch({ startWebXR, startIOSWebTracking }) {
+  async launch({ startWebXR, startWebTracking }) {
     const capability = this.capabilityDetector.getLastResult();
 
     if (!capability) {
@@ -29,13 +29,13 @@ export class ArLauncher {
     }
 
     if (
-      capability.mode === ARLaunchMode.IOS_WEB_TRACKING &&
-      typeof startIOSWebTracking === "function"
+      capability.mode === ARLaunchMode.WEB_TRACKING &&
+      typeof startWebTracking === "function"
     ) {
       console.info("[AR] Browserbasierter Trackingpfad wird gestartet.");
       return {
         mode: capability.mode,
-        started: await startIOSWebTracking()
+        started: await startWebTracking()
       };
     }
 
