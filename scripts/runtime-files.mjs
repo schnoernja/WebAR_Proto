@@ -34,6 +34,16 @@ const IOS_ENGINE_FILES = Object.freeze([
   "vendor/8thwall/xr-slam.js"
 ]);
 
+const AR_COMPARISON_FILES = Object.freeze([
+  "experiments/ar-comparison/config.js",
+  "experiments/ar-comparison/placement.js",
+  "experiments/ar-comparison/reactvision.html",
+  "experiments/ar-comparison/renderers.js",
+  "experiments/ar-comparison/test-page.js",
+  "experiments/ar-comparison/test.css",
+  "experiments/ar-comparison/tinyvio.html"
+]);
+
 function toPosixPath(value) {
   return value.split(path.sep).join("/");
 }
@@ -105,6 +115,7 @@ export async function collectRuntimeFiles() {
     ...DEFAULT_MODEL_FILES,
     ...UI_ASSET_FILES,
     ...IOS_ENGINE_FILES,
+    ...AR_COMPARISON_FILES,
     ...THREE_RUNTIME_TARGET_FILES,
     ...assetFiles
   ])].sort();

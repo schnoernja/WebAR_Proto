@@ -1,5 +1,38 @@
 import * as THREE from "three";
-import { GLTFLoader } from "../../vendor/three/examples/jsm/loaders/GLTFLoader.js";
+
+export function createPlacementMath() {
+  const up = new THREE.Vector3(0, 1, 0);
+  const local = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+  const rotation = new THREE.Quaternion();
+  const forward = new THREE.Vector3();
+  return {
+    containsPoint(plane, position) {
+      normal.fromArray(plane.normal);
+      rotation.setFromUnitVectors(up, normal).invert();
+      local.fromArray(position);
+      local.x -= plane.center[0];
+      local.y -= plane.center[1];
+      local.z -= plane.center[2];
+      local.applyQuaternion(rotation);
+      let inside = false;
+      for (let i = 0, j = plane.polygon.length - 1; i < plane.polygon.length; j = i++) {
+        const [xi, zi] = plane.polygon[i];
+        const [xj, zj] = plane.polygon[j];
+        if ((zi > local.z) !== (zj > local.z) &&
+            local.x < (xj - xi) * (local.z - zi) / (zj - zi) + xi) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    },
+    cameraYaw(quaternion) {
+      rotation.fromArray(quaternion);
+      forward.set(0, 0, -1).applyQuaternion(rotation);
+      return Math.atan2(-forward.x, -forward.z);
+    }
+  };
+}
 
 function createRingGeometry() {
   const ring = new THREE.RingGeometry(0.13, 0.16, 48);
@@ -141,6 +174,7 @@ export function createThreeView(canvas, feed) {
   return {
     sceneApi,
     async load(scenario) {
+      const { GLTFLoader } = await import("../../vendor/three/examples/jsm/loaders/GLTFLoader.js");
       const { scene: model } = await new GLTFLoader().loadAsync(scenario.asset);
       const bounds = new THREE.Box3().setFromObject(model, true);
       if (bounds.isEmpty()) throw new Error("Das GLB-Modell enthält keine Geometrie.");

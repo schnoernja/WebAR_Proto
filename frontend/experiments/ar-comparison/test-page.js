@@ -1,10 +1,9 @@
-import { Quaternion, Vector3 } from "three";
 import { selectScenarios } from "./config.js";
 import { createPlacementGate, selectFloorHit } from "./placement.js";
-import { createThreeView, createViroView } from "./renderers.js";
 
 const sdkUrl = "https://cdn.jsdelivr.net/npm/@reactvision/viro-web-renderer@1.5.0/dist/index.js";
-const frontendBase = new URL("../../", import.meta.url);
+const siteConfigUrl = new URL("../../public/sites/klimawocheFHE.json", import.meta.url);
+const frontendBase = new URL("../../", siteConfigUrl);
 const usesViro = document.body.dataset.renderer === "viro";
 const setup = document.querySelector("#setup");
 const scenarioInput = document.querySelector("#scenario");
@@ -17,41 +16,30 @@ const controls = document.querySelector("#controls");
 const canvas = document.querySelector("#render");
 const feed = document.querySelector("#camera-feed");
 const gate = createPlacementGate();
-const up = new Vector3(0, 1, 0);
-const local = new Vector3();
-const normal = new Vector3();
-const rotation = new Quaternion();
-const forward = new Vector3();
 let session;
 let view;
+let containsPoint;
+let cameraYaw;
 let frame;
 let planes = new Map();
 let trackingAt = -Infinity;
 let yaw = 0;
 let stopped = false;
+let modelReady = false;
 
 function showStatus(message) {
   if (status.textContent !== message) status.textContent = message;
 }
 
-function insideBoundary(plane, position) {
-  normal.fromArray(plane.normal);
-  rotation.setFromUnitVectors(up, normal).invert();
-  local.fromArray(position);
-  local.x -= plane.center[0];
-  local.y -= plane.center[1];
-  local.z -= plane.center[2];
-  local.applyQuaternion(rotation);
-  let inside = false;
-  for (let i = 0, j = plane.polygon.length - 1; i < plane.polygon.length; j = i++) {
-    const [xi, zi] = plane.polygon[i];
-    const [xj, zj] = plane.polygon[j];
-    if ((zi > local.z) !== (zj > local.z) &&
-        local.x < (xj - xi) * (local.z - zi) / (zj - zi) + xi) {
-      inside = !inside;
-    }
+async function requestMotionPermission() {
+  const motion = window.DeviceMotionEvent;
+  const orientation = window.DeviceOrientationEvent;
+  if (!motion) return false;
+  if (typeof orientation?.requestPermission === "function") {
+    orientation.requestPermission().catch(() => undefined);
   }
-  return inside;
+  if (typeof motion.requestPermission !== "function") return true;
+  return await motion.requestPermission() === "granted";
 }
 
 function currentFloorHit(now) {
@@ -61,7 +49,7 @@ function currentFloorHit(now) {
   const height = canvas.clientHeight;
   if (!width || !height) return undefined;
   const hits = session.hitTest(width / 2, height / 2, width, height);
-  return selectFloorHit(hits, planes, pose.position[1], insideBoundary);
+  return selectFloorHit(hits, planes, pose.position[1], containsPoint);
 }
 
 function update(now) {
@@ -71,10 +59,12 @@ function update(now) {
     showStatus(tracking ? "" : "Tracking unterbrochen. Richte die Kamera wieder auf die platzierte Stelle.");
   } else {
     const hit = currentFloorHit(now);
-    const ready = gate.update(hit, now);
+    const ready = gate.update(hit, now) && modelReady;
     view.showReticle(hit?.position, ready);
     placeButton.disabled = !ready;
-    showStatus(ready ? "Tippe auf den grünen Kreis." : "Schwenke die Kamera langsam über den Boden.");
+    if (modelReady) {
+      showStatus(ready ? "Tippe auf den grünen Kreis." : "Schwenke die Kamera langsam über den Boden.");
+    }
   }
   view.render();
   frame = requestAnimationFrame(update);
@@ -86,10 +76,7 @@ function place() {
   const now = performance.now();
   if (!gate.update(currentFloorHit(now), now)) return;
   const anchor = gate.place();
-  const pose = session.cameraPose;
-  rotation.fromArray(pose.quaternion);
-  forward.set(0, 0, -1).applyQuaternion(rotation);
-  yaw = Math.atan2(-forward.x, -forward.z);
+  yaw = cameraYaw(session.cameraPose.quaternion);
   view.setAnchor(anchor, yaw, true);
   view.showReticle();
   placeButton.hidden = true;
@@ -129,38 +116,40 @@ async function initialize() {
     showStatus("Für Kamera und Bewegungssensoren ist eine vertrauenswürdige HTTPS-Verbindung erforderlich.");
     return;
   }
-  const response = await fetch(new URL("public/sites/klimawocheFHE.json", frontendBase));
+  const response = await fetch(siteConfigUrl);
   if (!response.ok) throw new Error("Die Klimawoche-Szenarien konnten nicht geladen werden.");
   const scenarios = selectScenarios(await response.json(), frontendBase);
   for (const { id, label } of scenarios) scenarioInput.add(new Option(label, id));
 
-  showStatus("Tracking-SDK wird geladen …");
-  const sdk = await import(sdkUrl);
   showStatus("");
   startButton.disabled = false;
   setup.addEventListener("submit", async (event) => {
     event.preventDefault();
     startButton.disabled = true;
-    showStatus("AR-Test wird vorbereitet …");
     try {
       // iOS requires the motion permission request to originate directly from the tap.
-      if (!await sdk.requestDeviceMotionPermission()) {
+      if (!await requestMotionPermission()) {
         throw new Error("Bewegungssensoren fehlen oder der Zugriff wurde verweigert.");
       }
       if (stopped) return;
       document.body.classList.add("running");
       setup.hidden = true;
+      controls.hidden = false;
+      showStatus("Tracking-SDK und Renderer werden geladen …");
+      const [sdk, renderers] = await Promise.all([import(sdkUrl), import("./renderers.js")]);
+      if (stopped) return;
+      ({ containsPoint, cameraYaw } = renderers.createPlacementMath());
       canvas.hidden = false;
       feed.hidden = usesViro;
-      controls.hidden = false;
-      const activeView = usesViro ? await createViroView(sdk, canvas) : createThreeView(canvas, feed);
+      const activeView = usesViro
+        ? await renderers.createViroView(sdk, canvas)
+        : renderers.createThreeView(canvas, feed);
       if (stopped) {
         activeView.dispose();
         return;
       }
       view = activeView;
-      await view.load(scenarios.find(({ id }) => id === scenarioInput.value));
-      if (stopped) return;
+      showStatus("Kamera und Tracking werden gestartet …");
       const activeSession = new sdk.ViroArSession({
         sceneApi: view.sceneApi,
         detectPlanes: true,
@@ -177,7 +166,12 @@ async function initialize() {
         activeSession.stop();
         return;
       }
+      const scenario = scenarios.find(({ id }) => id === scenarioInput.value);
+      showStatus(`${scenario.label}: 3D-Modell lädt. Du kannst den Boden schon mit der Kamera erfassen.`);
       frame = requestAnimationFrame(update);
+      await activeView.load(scenario);
+      if (stopped) return;
+      modelReady = true;
     } catch (error) {
       stop();
       canvas.hidden = feed.hidden = true;
