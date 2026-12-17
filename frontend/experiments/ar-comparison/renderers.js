@@ -1,5 +1,47 @@
 import * as THREE from "three";
 
+// tinyvio uses OpenCV camera axes in a Z-up world. Three.js looks down -Z in a Y-up world.
+const worldRotation = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
+const cameraFlip = new THREE.Quaternion(1, 0, 0, 0);
+const upAxis = new THREE.Vector3(0, 1, 0);
+
+function toWorld([x, y, z]) {
+  return new THREE.Vector3(x, z, -y);
+}
+
+export function projectTinyvioFrame({ pose, planes: surfaces }) {
+  const planes = new Map();
+  const hits = [];
+  if (!pose) return { planes, hits };
+
+  const origin = toWorld(pose.position);
+  const rotation = new THREE.Quaternion().fromArray(pose.quaternion).premultiply(worldRotation).multiply(cameraFlip);
+  const cameraPose = { position: origin.toArray(), quaternion: rotation.toArray() };
+  // The reticle is centered. The preview and projection crop symmetrically around this ray.
+  const direction = new THREE.Vector3(0, 0, -1).applyQuaternion(rotation);
+  const point = new THREE.Vector3();
+  for (const { id, center, normal, boundary } of surfaces) {
+    const n = toWorld(normal).normalize();
+    const denominator = direction.dot(n);
+    if (denominator >= -1e-6 || boundary.length < 9) continue;
+    const c = toWorld(center);
+    const distance = point.subVectors(c, origin).dot(n) / denominator;
+    if (distance <= 0) continue;
+    const localRotation = new THREE.Quaternion().setFromUnitVectors(upAxis, n).invert();
+    const polygon = [];
+    for (let i = 0; i < boundary.length; i += 3) {
+      point.set(boundary[i], boundary[i + 2], -boundary[i + 1]).sub(c).applyQuaternion(localRotation);
+      polygon.push([point.x, point.z]);
+    }
+    const plane = { id, alignment: "HorizontalUpward", center: c.toArray(), normal: n.toArray(), polygon };
+    planes.set(id, plane);
+    const position = point.copy(origin).addScaledVector(direction, distance).toArray();
+    hits.push({ kind: "plane", anchorId: id, normal: plane.normal, distance, position });
+  }
+  hits.sort((a, b) => a.distance - b.distance);
+  return { cameraPose, planes, hits };
+}
+
 export function createPlacementMath() {
   const up = new THREE.Vector3(0, 1, 0);
   const local = new THREE.Vector3();
@@ -122,7 +164,7 @@ export async function createViroView(sdk, canvas) {
   };
 }
 
-export function createThreeView(canvas, feed) {
+export function createThreeView(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: false });
   const camera = new THREE.PerspectiveCamera();
   const scene = new THREE.Scene();
@@ -134,7 +176,6 @@ export function createThreeView(canvas, feed) {
   anchor.add(transform);
   scene.add(ring, anchor, sun, new THREE.HemisphereLight(0xffffff, 0xaaaaaa, 1.5));
   ring.visible = anchor.visible = false;
-  const context = feed.getContext("2d", { alpha: false });
   let intrinsics;
   let size;
   let overlayDrawn = false;
@@ -157,36 +198,15 @@ export function createThreeView(canvas, feed) {
     renderer.setSize(width, height, false);
   }
 
-  // Use ViroArSession's camera and IMU pipeline with its pinned scene API contract.
-  const sceneApi = {
-    initAR() {},
-    setMaxFrameRate() {},
-    createSourceTexture: () => 1,
-    arSetCameraBackground() {},
-    destroyTexture() {},
-    updateTextureFromPlanes: () => false,
-    updateTextureFromSource(_texture, source) {
-      const width = source.videoWidth || source.displayWidth || source.width;
-      const height = source.videoHeight || source.displayHeight || source.height;
-      if (!width || !height) return;
-      if (feed.width !== width || feed.height !== height) {
-        feed.width = width;
-        feed.height = height;
-      }
-      context.drawImage(source, 0, 0, feed.width, feed.height);
-    },
-    arSetCameraIntrinsics(fx, fy, cx, cy, w, h) {
-      intrinsics = { fx, fy, cx, cy, w, h };
-      size = undefined;
-      return true;
-    },
-    arSetPose(qx, qy, qz, qw, x, y, z) {
-      camera.position.set(x, y, z);
-      camera.quaternion.set(qx, qy, qz, qw);
-    }
-  };
   return {
-    sceneApi,
+    setIntrinsics(calibration) {
+      intrinsics = calibration;
+      size = undefined;
+    },
+    setCameraPose({ position, quaternion }) {
+      camera.position.fromArray(position);
+      camera.quaternion.fromArray(quaternion);
+    },
     async load(scenario) {
       const { GLTFLoader } = await import("../../vendor/three/examples/jsm/loaders/GLTFLoader.js");
       const { scene: model } = await new GLTFLoader().loadAsync(scenario.asset);

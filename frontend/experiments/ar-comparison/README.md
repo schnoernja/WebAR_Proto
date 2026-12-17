@@ -2,10 +2,12 @@
 
 | Testseite | Kamera und Tracking | Darstellung |
 | --- | --- | --- |
-| [ReactVision](./reactvision.html) | tinyvio über ViroArSession aus ReactVision 1.5.0 | Viro |
-| [tinyvio](./tinyvio.html) | dieselbe Version von tinyvio und dieselbe Kameraverarbeitung | Three.js aus dem Projekt |
+| [ReactVision](./reactvision.html) | ReactVision 1.5.0 übernimmt Kamera, Sensoren und Tracking über `ViroArSession` | Viro |
+| [tinyvio](./tinyvio.html) | Eigene Kameravorschau und Sensorverarbeitung, tinyvio direkt als WebAssembly im Web Worker | Three.js aus dem Projekt |
 
-Der Vergleich zeigt Unterschiede zwischen Renderern und ihrer Anbindung an denselben Tracker. Beide Seiten laden die originalen GLB-Dateien und Platzierungseinstellungen der Szenarien A und B.
+Der Vergleich prüft das vollständige ReactVision-SDK gegen die direkte Einbindung von tinyvio. [ReactVision verwendet intern ebenfalls tinyvio](https://github.com/ReactVision/viro-web-renderer). Die direkte Variante lädt aus dem Paket nur `slam/tinyvio-slam.js` und `slam/tinyvio-slam.wasm`. Sie reicht erst nach der Antwort des Workers das nächste Kamerabild weiter. Die Videovorschau läuft unabhängig davon.
+
+Beide Seiten verwenden die originalen GLB-Dateien und Platzierungseinstellungen der Szenarien A und B. Für einen Vergleich auf demselben Gerät im selben Browser das gleiche Szenario auswählen und dieselbe Stelle aus derselben Höhe anvisieren. Bildfluss vor der Platzierung und Stabilität nach dem Setzen getrennt beurteilen. Unterschiede können auch durch die Kameraverarbeitung oder die Darstellung entstehen.
 
 ## GitHub Pages
 
@@ -15,6 +17,8 @@ Der bestehende Workflow **Deploy GitHub Pages** veröffentlicht die Testseiten m
 - [tinyvio auf GitHub Pages](https://schnoernja.github.io/WebAR_Proto/experiments/ar-comparison/tinyvio.html)
 
 Die öffentlichen Test-URLs können auf dem Handy ohne USB-Debugging geöffnet werden.
+
+[Kameradiagnose auf GitHub Pages](https://schnoernja.github.io/WebAR_Proto/experiments/ar-comparison/camera-diagnose.html) ermöglicht den Vergleich **Nur Kamera** und **Kamera und tinyvio**. Beide Messungen verwenden die native Videovorschau. Die zweite Messung ergänzt die Flächenerkennung, ohne 3D-Renderer oder Modell. Die Seite zeigt Kamera-FPS, Tracking-Updates und die Dauer der längsten Browser-Frame-Pause an.
 
 ## Ablauf auf dem Handy
 
@@ -41,6 +45,6 @@ Die Testpfade lauten `/experiments/ar-comparison/reactvision.html` und `/experim
 3. Auf den Kreis oder auf **Hier platzieren** tippen. Dieser Tipp speichert die Position als Ursprung im lokalen Koordinatensystem und startet das Laden des 3D-Modells. Weitere Treffer verschieben die platzierte Szene nicht.
 4. Seitwärts gehen, kurz vom Anker wegschauen und zurückblicken. Höhe, Zittern und Versatz getrennt bewerten. **Neu platzieren** löscht den Anker.
 
-Die Testseiten verlangen metrisches Tracking und eine vom SDK gelieferte Flächenkontur. Das SDK klassifiziert die Fläche geometrisch. Ob sie tatsächlich der Boden ist, entscheidet der Nutzer durch das Anvisieren und Bestätigen. Der Anker gilt für die laufende Sitzung.
+Die Testseiten verlangen metrisches Tracking und eine vom Tracker gelieferte Flächenkontur. Der Tracker klassifiziert die Fläche geometrisch. Ob sie tatsächlich der Boden ist, entscheidet der Nutzer durch das Anvisieren und Bestätigen. Der Anker gilt für die laufende Sitzung.
 
 Der Anbieter liefert die MIT-Lizenz und die Drittlizenzhinweise mit der gepinnten Version. Bei eigener Verteilung die Originalhinweise mitliefern. [MIT-Lizenz des Pakets](https://cdn.jsdelivr.net/npm/@reactvision/viro-web-renderer@1.5.0/LICENSE) · [Drittlizenzen](https://cdn.jsdelivr.net/npm/@reactvision/viro-web-renderer@1.5.0/THIRD-PARTY-LICENSES.md)

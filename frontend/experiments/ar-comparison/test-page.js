@@ -1,7 +1,7 @@
 import { selectScenarios } from "./config.js";
 import { createPlacementGate, selectFloorHit } from "./placement.js";
+import { requestMotionPermission, SDK_URL, TRACKER_OPTIONS } from "./camera-preview.js";
 
-const sdkUrl = "https://cdn.jsdelivr.net/npm/@reactvision/viro-web-renderer@1.5.0/dist/index.js";
 const siteConfigUrl = new URL("../../public/sites/klimawocheFHE.json", import.meta.url);
 const frontendBase = new URL("../../", siteConfigUrl);
 const usesViro = document.body.dataset.renderer === "viro";
@@ -14,7 +14,6 @@ const stopButton = document.querySelector("#stop");
 const status = document.querySelector("#status");
 const controls = document.querySelector("#controls");
 const canvas = document.querySelector("#render");
-const feed = document.querySelector("#camera-feed");
 const gate = createPlacementGate();
 const frameInterval = 1000 / 30;
 let session;
@@ -25,6 +24,7 @@ let cameraYaw;
 let frame;
 let nextUpdateAt = 0;
 let planes = new Map();
+let tinyFrame;
 let trackingAt = -Infinity;
 let yaw = 0;
 let stopped = false;
@@ -34,24 +34,17 @@ function showStatus(message) {
   if (status.textContent !== message) status.textContent = message;
 }
 
-async function requestMotionPermission() {
-  const motion = window.DeviceMotionEvent;
-  const orientation = window.DeviceOrientationEvent;
-  if (!motion) return false;
-  if (typeof orientation?.requestPermission === "function") {
-    orientation.requestPermission().catch(() => undefined);
-  }
-  if (typeof motion.requestPermission !== "function") return true;
-  return await motion.requestPermission() === "granted";
+function cameraPose() {
+  return usesViro ? session.cameraPose : tinyFrame?.cameraPose;
 }
 
 function currentFloorHit(now) {
-  const pose = session.cameraPose;
+  const pose = cameraPose();
   if (now - trackingAt > 250 || !pose) return undefined;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   if (!width || !height) return undefined;
-  const hits = session.hitTest(width / 2, height / 2, width, height);
+  const hits = usesViro ? session.hitTest(width / 2, height / 2, width, height) : tinyFrame.hits;
   return selectFloorHit(hits, planes, pose.position[1], containsPoint);
 }
 
@@ -82,7 +75,7 @@ async function place() {
   const now = performance.now();
   if (!gate.update(currentFloorHit(now), now)) return;
   const anchor = gate.place();
-  yaw = cameraYaw(session.cameraPose.quaternion);
+  yaw = cameraYaw(cameraPose().quaternion);
   view.setAnchor(anchor, yaw, modelReady);
   view.showReticle();
   placeButton.hidden = true;
@@ -112,8 +105,8 @@ function stop() {
 
 function showError(error) {
   stop();
-  canvas.hidden = feed.hidden = true;
-  showStatus(error.message);
+  canvas.hidden = true;
+  showStatus(error.name === "NotAllowedError" ? "Kamerazugriff verweigert. Bitte erlaube den Zugriff und starte erneut." : error.message);
   placeButton.hidden = resetButton.hidden = true;
   controls.hidden = false;
   stopButton.textContent = "Neu laden";
@@ -162,37 +155,50 @@ async function initialize() {
       document.body.classList.add("running");
       setup.hidden = true;
       controls.hidden = false;
-      showStatus("Tracking-SDK und Renderer werden geladen …");
-      const [sdk, renderers] = await Promise.all([import(sdkUrl), import("./renderers.js")]);
+      showStatus(usesViro ? "ReactVision wird geladen …" : "tinyvio und Three.js werden geladen …");
+      const [backend, renderers] = await Promise.all([
+        usesViro ? import(SDK_URL) : import("./tinyvio-session.js"),
+        import("./renderers.js")
+      ]);
       if (stopped) return;
       ({ containsPoint, cameraYaw } = renderers.createPlacementMath());
       canvas.hidden = false;
-      feed.hidden = usesViro;
       const activeView = usesViro
-        ? await renderers.createViroView(sdk, canvas)
-        : renderers.createThreeView(canvas, feed);
+        ? await renderers.createViroView(backend, canvas)
+        : renderers.createThreeView(canvas);
       if (stopped) {
         activeView.dispose();
         return;
       }
       view = activeView;
       showStatus("Kamera und Tracking werden gestartet …");
-      const activeSession = new sdk.ViroArSession({
-        sceneApi: view.sceneApi,
-        feedWidth: 640,
-        feedHeight: 480,
-        captureWidth: 480,
-        captureHeight: 360,
-        maxFrameRate: 30,
-        detectPlanes: true,
-        hideContentWhenLost: false,
-        onAnchorsUpdated: (anchors) => { planes = new Map(anchors.map((plane) => [plane.id, plane])); },
-        onStatus: (state, _quality, detail) => {
-          trackingAt = state === sdk.ViroTrackingState.Normal && detail?.confidence === sdk.PoseConfidence.Full
-            ? performance.now() : -Infinity;
-        }
-      });
-      session = activeSession;
+      if (usesViro) {
+        session = new backend.ViroArSession({
+          sceneApi: view.sceneApi,
+          ...TRACKER_OPTIONS,
+          showCameraBackground: true,
+          maxFrameRate: 30,
+          detectPlanes: true,
+          hideContentWhenLost: false,
+          onAnchorsUpdated: (anchors) => { planes = new Map(anchors.map((plane) => [plane.id, plane])); },
+          onStatus: (state, _quality, detail) => {
+            trackingAt = state === backend.ViroTrackingState.Normal && detail?.confidence === backend.PoseConfidence.Full
+              ? performance.now() : -Infinity;
+          }
+        });
+      } else {
+        session = backend.createTinyvioSession({
+          onCalibration: view.setIntrinsics,
+          onFrame: (data) => {
+            tinyFrame = renderers.projectTinyvioFrame(data);
+            planes = tinyFrame.planes;
+            trackingAt = tinyFrame.cameraPose ? data.time : -Infinity;
+            if (tinyFrame.cameraPose) view.setCameraPose(tinyFrame.cameraPose);
+          },
+          onError: showError
+        });
+      }
+      const activeSession = session;
       await activeSession.start();
       if (stopped) {
         activeSession.stop();

@@ -9,17 +9,17 @@
   <script type="module" src="./test-page.js"></script>
 </head>
 <body data-renderer="viro">
-  <canvas id="camera-feed" hidden></canvas>
   <canvas id="render" hidden aria-label="AR-Vorschau"></canvas>
   <main>
     <form id="setup">
       <h1>ReactVision</h1>
-      <p>Klimawoche · Viro mit tinyvio</p>
+      <p>Klimawoche · ReactVision SDK mit Viro-Renderer</p>
       <label for="scenario">Szenario</label>
       <select id="scenario" required></select>
       <button id="start" type="submit" disabled>AR-Test starten</button>
       <p>Schwenke die Kamera langsam über den Boden. Tippe auf den grünen Kreis, um die Szene zu verankern.</p>
       <a href="./tinyvio.html">Zum tinyvio-Test mit Three.js</a>
+      <p><a href="./camera-diagnose.html">Kameraleistung messen</a></p>
     </form>
     <p id="status" role="status">Szenarien werden geladen …</p>
     <div id="controls" hidden>

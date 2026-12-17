@@ -35,13 +35,18 @@ const IOS_ENGINE_FILES = Object.freeze([
 ]);
 
 const AR_COMPARISON_FILES = Object.freeze([
+  "experiments/ar-comparison/camera-diagnose.html",
+  "experiments/ar-comparison/camera-diagnose.js",
+  "experiments/ar-comparison/camera-preview.js",
   "experiments/ar-comparison/config.js",
   "experiments/ar-comparison/placement.js",
   "experiments/ar-comparison/reactvision.html",
   "experiments/ar-comparison/renderers.js",
   "experiments/ar-comparison/test-page.js",
   "experiments/ar-comparison/test.css",
-  "experiments/ar-comparison/tinyvio.html"
+  "experiments/ar-comparison/tinyvio.html",
+  "experiments/ar-comparison/tinyvio-session.js",
+  "experiments/ar-comparison/tinyvio-worker.js"
 ]);
 
 function toPosixPath(value) {

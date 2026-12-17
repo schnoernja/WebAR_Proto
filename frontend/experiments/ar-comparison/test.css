@@ -8,7 +8,7 @@ body {
   min-height: 100%;
 }
 
-#camera-feed,
+.native-camera-preview,
 #render {
   position: fixed;
   inset: 0;
@@ -17,12 +17,14 @@ body {
   height: 100%;
 }
 
-#camera-feed {
+.native-camera-preview {
   object-fit: cover;
+  z-index: 0;
   pointer-events: none;
 }
 
 #render {
+  z-index: 1;
   touch-action: none;
 }
 
