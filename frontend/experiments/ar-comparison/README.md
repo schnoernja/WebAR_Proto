@@ -7,7 +7,9 @@
 
 Der Vergleich prüft das vollständige ReactVision-SDK gegen die direkte Einbindung von tinyvio. [ReactVision verwendet intern ebenfalls tinyvio](https://github.com/ReactVision/viro-web-renderer). Die direkte Variante lädt aus dem Paket nur `slam/tinyvio-slam.js` und `slam/tinyvio-slam.wasm`. Sie reicht erst nach der Antwort des Workers das nächste Kamerabild weiter. Die Videovorschau läuft unabhängig davon.
 
-Beide Seiten verwenden die originalen GLB-Dateien und Platzierungseinstellungen der Szenarien A und B. Für einen Vergleich auf demselben Gerät im selben Browser das gleiche Szenario auswählen und dieselbe Stelle aus derselben Höhe anvisieren. Bildfluss vor der Platzierung und Stabilität nach dem Setzen getrennt beurteilen. Unterschiede können auch durch die Kameraverarbeitung oder die Darstellung entstehen.
+Beide Seiten verwenden die originalen GLB-Dateien der Szenarien A und B. ReactVision legt die Bodenfläche beider Modelle (lokal Y = 0) auf die erkannte Ebene. Der feste Höhenversatz von −1,86 m in Szenario B entfällt bei diesem lokalen Test. Maßstab, Drehung und horizontale Versätze bleiben erhalten.
+
+Für einen Vergleich auf demselben Gerät im selben Browser das gleiche Szenario auswählen und dieselbe Stelle aus derselben Höhe anvisieren. Bildfluss vor der Platzierung und Stabilität nach dem Setzen getrennt beurteilen. Unterschiede können auch durch die Kameraverarbeitung oder die Darstellung entstehen.
 
 ## GitHub Pages
 
@@ -42,7 +44,7 @@ Die Testpfade lauten `/experiments/ar-comparison/reactvision.html` und `/experim
 
 1. Szenario A wählen, den AR-Test starten und Kamera- sowie gegebenenfalls Bewegungssensor-Zugriff erlauben.
 2. Einen Boden mit sichtbarer Struktur anvisieren und das Handy langsam seitlich bewegen. Drehen auf der Stelle reicht für die Tiefenschätzung nicht aus. Der Kreis erscheint innerhalb der erfassten Kontur einer nach oben gerichteten Fläche mindestens 35 cm unter der Kamera. Bei hinreichend ruhiger Position wird er grün.
-3. Auf den Kreis oder auf **Hier platzieren** tippen. Dieser Tipp speichert die Position als Ursprung im lokalen Koordinatensystem und startet das Laden des 3D-Modells. Weitere Treffer verschieben die platzierte Szene nicht.
+3. Bei ReactVision wird der Kreis nach mindestens sechs stabilen Messungen über mindestens 300 ms grün. Auf den grünen Kreis oder auf **Hier platzieren** tippen. Dieser Tipp speichert die Position als Ursprung im lokalen Koordinatensystem und startet das Laden des 3D-Modells. Weitere Treffer verschieben die platzierte Szene nicht.
 4. Seitwärts gehen, kurz vom Anker wegschauen und zurückblicken. Höhe, Zittern und Versatz getrennt bewerten. **Neu platzieren** löscht den Anker.
 5. Vor dem Wechsel zur anderen Testseite auf **Beenden** tippen. Beim Wechsel in den Hintergrund beendet die Testseite ebenfalls die laufende Sitzung und gibt die Kamera frei. Der Anker geht dabei verloren.
 

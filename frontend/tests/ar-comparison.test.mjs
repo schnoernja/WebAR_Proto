@@ -1,9 +1,85 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Quaternion, Vector3 } from "three";
+import { Euler, Quaternion, Vector3 } from "three";
 import { deviceUp, useViroFrameCounter } from "../experiments/ar-comparison/camera-preview.js";
-import { createPlacementMath, projectTinyvioFrame } from "../experiments/ar-comparison/renderers.js";
-import { getScanHint, selectFloorHit } from "../experiments/ar-comparison/placement.js";
+import { createPlacementMath, createViroView, projectTinyvioFrame } from "../experiments/ar-comparison/renderers.js";
+import { createViroPlacementGate, getScanHint, selectFloorHit } from "../experiments/ar-comparison/placement.js";
+
+test("Viro misst vor der Verankerung und verwendet Bogenmaß für Kreis, Anker und Modell", async () => {
+  const nodes = [];
+  const scene = {
+    getRootNode: () => ({}),
+    createNode() {
+      const node = {};
+      nodes.push(node);
+      return node;
+    },
+    setNodePosition(node, ...xyz) { node.position = xyz; },
+    setNodeRotation(node, ...xyz) { node.rotation = new Euler(...xyz, "ZYX"); },
+    setNodeScale(node, ...xyz) { node.scale = xyz; },
+    getNodeBoundingBox() {
+      assert.equal(anchor.position, undefined);
+      assert.equal(anchor.rotation, undefined);
+      return { minX: 2, maxX: 24, minY: -0.05, maxY: 3.3, minZ: -3, maxZ: 2 };
+    }
+  };
+  for (const name of ["addChildNode", "setNodeVisible", "createGeometry", "createMaterial",
+    "setMaterialLightingModel", "setGeometryMaterial", "setNodeGeometry", "createLight",
+    "setLightIntensity", "addLightToNode", "setLightDirection", "setMaterialDiffuseColor"]) {
+    scene[name] = () => {};
+  }
+  const view = await createViroView({
+    ViroWebRenderer: { create: async () => ({ scene, loadModel: async () => true }) },
+    ViroLightingModel: {}, ViroLightType: {}, ViroModelFormat: {}
+  });
+  const [ring, anchor, transform, model] = nodes;
+  const rotation = new Quaternion().setFromEuler(new Euler(1.02, 0.52, -0.23));
+  const up = new Vector3(0, 1, 0).applyQuaternion(rotation);
+  const position = [1.25, 0.3, -1.7];
+  view.showReticle({ position, normal: up.toArray() }, true);
+  view.setAnchor(position, rotation, false);
+  await view.load({ asset: "data:application/octet-stream,", position: { x: 0, y: -1.86, z: 1.32 }, scale: 1.32, rotation: 90 });
+  view.setAnchor(undefined, rotation, true);
+  // The planter feet extend below the floor mesh at local Y = 0.
+  assert.deepEqual(model.position, [-13, 0, 0.5]);
+  assert.deepEqual(transform.scale, [1.32, 1.32, 1.32]);
+  assert.deepEqual(transform.position, [0, 0, 1.32]);
+  assert.equal(transform.rotation.y, Math.PI / 2);
+  assert.deepEqual(anchor.position, position);
+  assert.ok(new Quaternion().setFromEuler(anchor.rotation).angleTo(rotation) < 1e-6);
+  assert.ok(new Vector3(0, 1, 0).applyEuler(ring.rotation).distanceTo(up) < 1e-6);
+});
+
+test("ReactVision verankert nur mehrere eigenständige Messungen derselben stabilen Bodenfläche", () => {
+  const gate = createViroPlacementGate();
+  const hit = (y, anchorId = "floor") => ({ anchorId, position: [1, y, -2], normal: [0, 1, 0] });
+  for (let i = 0; i < 20; i++) assert.equal(gate.update(hit(0), 0), false);
+  assert.equal(gate.update(hit(0), 500), false);
+  assert.equal(gate.update(hit(0.12), 550), false);
+  assert.equal(gate.update(hit(0.12, "second"), 600), false);
+  assert.equal(gate.update(undefined, 650), false);
+  assert.equal(gate.place(), undefined);
+  for (let i = 0; i < 10; i++) gate.update(hit(i % 2 ? 0.01 : -0.01), 700 + i * 40);
+  const position = gate.place();
+  assert.ok(Math.abs(position[1]) < 0.003);
+  assert.equal(gate.update(hit(0.25), 1200), false);
+  assert.deepEqual(gate.anchor, position);
+  gate.reset();
+  assert.equal(gate.anchor, undefined);
+  assert.equal(gate.target, undefined);
+});
+
+test("ReactVision sperrt den Tipp nach einem Sprung der Höhe oder der Flächenausrichtung", () => {
+  const gate = createViroPlacementGate();
+  const hit = { anchorId: "floor", position: [0, 0, 0], normal: [0, 1, 0] };
+  for (const jump of [{ position: [0, 0.05, 0] }, { normal: [0.2, Math.sqrt(0.96), 0] }]) {
+    gate.reset();
+    for (let i = 0; i < 10; i++) gate.update(hit, i * 40);
+    assert.equal(gate.update(hit, 360), true);
+    assert.equal(gate.update({ ...hit, ...jump }, 390), false);
+    assert.equal(gate.place(), undefined);
+  }
+});
 
 test("ReactVision verarbeitet neue Firefox-Kamerabilder mit identischem Zeitstempel genau einmal", () => {
   const session = {

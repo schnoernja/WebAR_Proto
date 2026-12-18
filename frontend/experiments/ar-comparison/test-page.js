@@ -1,5 +1,5 @@
 import { selectScenarios } from "./config.js";
-import { createPlacementGate, getScanHint, isFloor, selectFloorHit } from "./placement.js";
+import { createPlacementGate, createViroPlacementGate, getScanHint, isFloor, selectFloorHit } from "./placement.js";
 import { deviceUp, requestMotionPermission, screenAngle, SDK_URL, TRACKER_OPTIONS, useViroFrameCounter } from "./camera-preview.js";
 
 const siteConfigUrl = new URL("../../public/sites/klimawocheFHE.json", import.meta.url);
@@ -14,7 +14,7 @@ const stopButton = document.querySelector("#stop");
 const status = document.querySelector("#status");
 const controls = document.querySelector("#controls");
 const canvas = document.querySelector("#render");
-const gate = createPlacementGate();
+const gate = usesViro ? createViroPlacementGate() : createPlacementGate();
 const frameInterval = 1000 / 30;
 let session;
 let view;
@@ -86,8 +86,8 @@ function update(now) {
     }
   } else {
     const hit = currentFloorHit(now);
-    const ready = gate.update(hit, now);
-    view.showReticle(hit, ready);
+    const ready = gate.update(hit, usesViro ? trackingAt : now);
+    view.showReticle(gate.target ?? hit, ready);
     placeButton.disabled = !ready;
     showStatus(ready ? "Tippe auf den grünen Kreis." : hit ? "Halte das Handy kurz ruhig." : scanHint);
   }
@@ -99,9 +99,9 @@ async function place() {
   // Recheck the latest hit at tap time. An expired or moved target cannot be placed.
   const now = performance.now();
   const hit = currentFloorHit(now);
-  if (!gate.update(hit, now)) return;
+  if (!gate.update(hit, usesViro ? trackingAt : now)) return;
   const anchor = gate.place();
-  anchorRotation = placementMath.anchorRotation(cameraPose().quaternion, hit.normal);
+  anchorRotation = placementMath.anchorRotation(cameraPose().quaternion, (gate.target ?? hit).normal);
   view.setAnchor(anchor, anchorRotation, modelReady);
   view.showReticle();
   placeButton.hidden = true;
@@ -216,6 +216,7 @@ async function initialize() {
           ...TRACKER_OPTIONS,
           showCameraBackground: true,
           maxFrameRate: 30,
+          poseSmoothing: { minCutoff: 0.7, beta: 1.2 },
           detectPlanes: true,
           hideContentWhenLost: false,
           onAnchorsUpdated: (anchors) => { planes = new Map(anchors.map((plane) => [plane.id, plane])); },

@@ -93,10 +93,10 @@ function createRingGeometry() {
   return ring;
 }
 
-// VRONode applies rotations about X, Y, Z in that order. Three.js calls this ZYX.
+// The web setter takes radians in ZYX order, even though the world transform reports degrees.
 function setViroRotation(api, node, orientation, euler) {
   euler.setFromQuaternion(orientation, "ZYX");
-  api.setNodeRotation(node, euler.x * 180 / Math.PI, euler.y * 180 / Math.PI, euler.z * 180 / Math.PI);
+  api.setNodeRotation(node, euler.x, euler.y, euler.z);
 }
 
 export async function createViroView(sdk, canvas) {
@@ -134,6 +134,7 @@ export async function createViroView(sdk, canvas) {
   let reticleVisible = false;
   let reticleReady;
   let anchorVisible = false;
+  let pendingAnchor;
   const normal = new THREE.Vector3();
   const orientation = new THREE.Quaternion();
   const euler = new THREE.Euler();
@@ -141,7 +142,7 @@ export async function createViroView(sdk, canvas) {
   return {
     sceneApi,
     async load(scenario) {
-      const { x, y, z } = scenario.position;
+      const { x, z } = scenario.position;
       const response = await fetch(scenario.asset);
       if (!response.ok || !await renderer.loadModel(
         model, new Uint8Array(await response.arrayBuffer()), sdk.ViroModelFormat.GLB
@@ -149,10 +150,12 @@ export async function createViroView(sdk, canvas) {
         throw new Error("Das GLB-Modell konnte in Viro nicht geladen werden.");
       }
       const bounds = sceneApi.getNodeBoundingBox(model);
-      if (!bounds) throw new Error("Viro konnte die Modellgrenzen nicht ermitteln.");
-      sceneApi.setNodePosition(model, -(bounds.minX + bounds.maxX) / 2, -bounds.minY, -(bounds.minZ + bounds.maxZ) / 2);
-      sceneApi.setNodePosition(transform, x, y, z);
-      sceneApi.setNodeRotation(transform, 0, scenario.rotation, 0);
+      if (!bounds || !(bounds.maxY > bounds.minY)) throw new Error("Viro konnte die Modellgrenzen nicht ermitteln.");
+      // Both Klimawoche models have their ground at Y = 0. The planter feet extend below it.
+      sceneApi.setNodePosition(model, -(bounds.minX + bounds.maxX) / 2, 0, -(bounds.minZ + bounds.maxZ) / 2);
+      // The local hit supplies the elevation. Scenario B's site offset would bury it by 1.86 m.
+      sceneApi.setNodePosition(transform, x, 0, z);
+      sceneApi.setNodeRotation(transform, 0, THREE.MathUtils.degToRad(scenario.rotation), 0);
       sceneApi.setNodeScale(transform, scenario.scale, scenario.scale, scenario.scale);
     },
     showReticle(hit, ready) {
@@ -173,13 +176,17 @@ export async function createViroView(sdk, canvas) {
       }
     },
     setAnchor(position, rotation, visible) {
+      // getNodeBoundingBox returns world bounds. Keep the parent at identity until
+      // the model has been measured and grounded, then apply the saved tap once.
+      if (position) pendingAnchor = { position, rotation };
+      if (visible && pendingAnchor) {
+        sceneApi.setNodePosition(anchor, ...pendingAnchor.position);
+        setViroRotation(sceneApi, anchor, pendingAnchor.rotation, euler);
+        pendingAnchor = undefined;
+      }
       if (anchorVisible !== visible) {
         sceneApi.setNodeVisible(anchor, visible);
         anchorVisible = visible;
-      }
-      if (position) {
-        sceneApi.setNodePosition(anchor, ...position);
-        setViroRotation(sceneApi, anchor, rotation, euler);
       }
     },
     render() {},
