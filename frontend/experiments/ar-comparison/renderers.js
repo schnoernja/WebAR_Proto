@@ -48,7 +48,16 @@ export function createPlacementMath() {
   const normal = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
   const forward = new THREE.Vector3();
+  const screenAxis = new THREE.Vector3(0, 0, 1);
+  const vertical = new THREE.Vector3();
+  const upValues = [];
   return {
+    worldUp(quaternion, deviceVertical, angle) {
+      if (!deviceVertical) return undefined;
+      return vertical.fromArray(deviceVertical)
+        .applyAxisAngle(screenAxis, THREE.MathUtils.degToRad(angle))
+        .applyQuaternion(rotation.fromArray(quaternion)).normalize().toArray(upValues);
+    },
     containsPoint(plane, position) {
       normal.fromArray(plane.normal);
       rotation.setFromUnitVectors(up, normal).invert();
@@ -68,10 +77,12 @@ export function createPlacementMath() {
       }
       return inside;
     },
-    cameraYaw(quaternion) {
-      rotation.fromArray(quaternion);
-      forward.set(0, 0, -1).applyQuaternion(rotation);
-      return Math.atan2(-forward.x, -forward.z);
+    anchorRotation(quaternion, floorNormal) {
+      const floor = new THREE.Quaternion().setFromUnitVectors(up, normal.fromArray(floorNormal));
+      forward.set(0, 0, -1).applyQuaternion(rotation.fromArray(quaternion))
+        .applyQuaternion(rotation.copy(floor).invert());
+      const yaw = Math.atan2(-forward.x, -forward.z);
+      return floor.multiply(rotation.setFromAxisAngle(up, yaw));
     }
   };
 }
@@ -80,6 +91,12 @@ function createRingGeometry() {
   const ring = new THREE.RingGeometry(0.13, 0.16, 48);
   ring.rotateX(-Math.PI / 2);
   return ring;
+}
+
+// VRONode applies rotations about X, Y, Z in that order. Three.js calls this ZYX.
+function setViroRotation(api, node, orientation, euler) {
+  euler.setFromQuaternion(orientation, "ZYX");
+  api.setNodeRotation(node, euler.x * 180 / Math.PI, euler.y * 180 / Math.PI, euler.z * 180 / Math.PI);
 }
 
 export async function createViroView(sdk, canvas) {
@@ -117,6 +134,9 @@ export async function createViroView(sdk, canvas) {
   let reticleVisible = false;
   let reticleReady;
   let anchorVisible = false;
+  const normal = new THREE.Vector3();
+  const orientation = new THREE.Quaternion();
+  const euler = new THREE.Euler();
 
   return {
     sceneApi,
@@ -135,28 +155,31 @@ export async function createViroView(sdk, canvas) {
       sceneApi.setNodeRotation(transform, 0, scenario.rotation, 0);
       sceneApi.setNodeScale(transform, scenario.scale, scenario.scale, scenario.scale);
     },
-    showReticle(position, ready) {
-      const visible = Boolean(position);
+    showReticle(hit, ready) {
+      const visible = Boolean(hit);
       if (reticleVisible !== visible) {
         sceneApi.setNodeVisible(reticle, visible);
         reticleVisible = visible;
       }
-      if (position) {
-        sceneApi.setNodePosition(reticle, position[0], position[1] + 0.006, position[2]);
+      if (hit) {
+        const [x, y, z] = hit.position;
+        normal.fromArray(hit.normal);
+        sceneApi.setNodePosition(reticle, x + normal.x * 0.006, y + normal.y * 0.006, z + normal.z * 0.006);
+        setViroRotation(sceneApi, reticle, orientation.setFromUnitVectors(upAxis, normal), euler);
         if (reticleReady !== ready) {
           sceneApi.setMaterialDiffuseColor(material, ...(ready ? [0.02, 0.8, 0.37, 1] : [1, 0.7, 0.12, 1]));
           reticleReady = ready;
         }
       }
     },
-    setAnchor(position, yaw, visible) {
+    setAnchor(position, rotation, visible) {
       if (anchorVisible !== visible) {
         sceneApi.setNodeVisible(anchor, visible);
         anchorVisible = visible;
       }
       if (position) {
         sceneApi.setNodePosition(anchor, ...position);
-        sceneApi.setNodeRotation(anchor, 0, THREE.MathUtils.radToDeg(yaw), 0);
+        setViroRotation(sceneApi, anchor, rotation, euler);
       }
     },
     render() {},
@@ -169,6 +192,7 @@ export function createThreeView(canvas) {
   const camera = new THREE.PerspectiveCamera();
   const scene = new THREE.Scene();
   const ring = new THREE.Mesh(createRingGeometry(), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const normal = new THREE.Vector3();
   const anchor = new THREE.Group();
   const transform = new THREE.Group();
   const sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -219,18 +243,20 @@ export function createThreeView(canvas) {
       transform.scale.setScalar(scenario.scale);
       transform.add(model);
     },
-    showReticle(position, ready) {
-      ring.visible = Boolean(position);
-      if (position) {
-        ring.position.set(position[0], position[1] + 0.006, position[2]);
+    showReticle(hit, ready) {
+      ring.visible = Boolean(hit);
+      if (hit) {
+        normal.fromArray(hit.normal);
+        ring.position.fromArray(hit.position).addScaledVector(normal, 0.006);
+        ring.quaternion.setFromUnitVectors(upAxis, normal);
         ring.material.color.setHex(ready ? 0x06cc5e : 0xffb31f);
       }
     },
-    setAnchor(position, yaw, visible) {
+    setAnchor(position, rotation, visible) {
       anchor.visible = visible;
       if (position) {
         anchor.position.fromArray(position);
-        anchor.rotation.y = yaw;
+        anchor.quaternion.copy(rotation);
       }
     },
     render() {

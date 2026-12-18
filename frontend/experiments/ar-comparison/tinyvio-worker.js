@@ -65,12 +65,13 @@ function track({ bitmap, pixels, time, motion, up }) {
   if (code !== 0) throw new Error(`tinyvio konnte das Kamerabild nicht verarbeiten (${code}).`);
   const reason = engine.trackingReason();
   // Running + Full: no placement with just rotation, unknown scale or degraded tracking.
-  const valid = engine.getStatus() === 2 && engine.poseConfidence() === 3 && reason === 0;
+  const confidence = engine.poseConfidence();
+  const valid = engine.getStatus() === 2 && confidence === 3 && reason === 0;
   const pose = valid ? {
     position: [engine.posePx(), engine.posePy(), engine.posePz()],
     quaternion: [engine.poseQx(), engine.poseQy(), engine.poseQz(), engine.poseQw()]
   } : undefined;
-  self.postMessage({ type: "result", time, reason, pose, planes: valid ? readFloors() : [] });
+  self.postMessage({ type: "result", time, reason, confidence, up, pose, planes: valid ? readFloors() : [] });
 }
 
 self.onmessage = async ({ data }) => {

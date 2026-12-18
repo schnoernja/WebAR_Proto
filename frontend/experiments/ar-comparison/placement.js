@@ -1,12 +1,41 @@
+// Both paths expose the tracking reasons and pose confidence of tinyvio 1.5.0.
+const scanHints = {
+  1: "Warte auf die Bewegungssensoren. Halte das Handy kurz ruhig.",
+  2: "Bewege das Handy langsam seitlich über derselben Stelle. Drehen allein reicht nicht.",
+  3: "Richte die Kamera auf einen Boden mit sichtbarem Muster oder Kanten.",
+  4: "Zu wenig Licht. Richte die Kamera auf eine hellere Stelle.",
+  5: "Bewege das Handy langsamer.",
+  6: "Kameraposition verloren. Zeige wieder auf die zuletzt erfasste Stelle."
+};
+
+export function getScanHint({ reason, confidence, tracking, hasFloor }) {
+  if (!tracking) {
+    if (scanHints[reason]) return scanHints[reason];
+    if (confidence === 2) return "Der Maßstab fehlt noch. Bewege das Handy langsam seitlich.";
+    return "Richte die Kamera auf den Boden und bewege das Handy langsam seitlich.";
+  }
+  return hasFloor
+    ? "Bewege die Bildmitte auf die bereits erfasste Bodenfläche."
+    : "Noch keine Bodenfläche erkannt. Bewege das Handy seitlich über einer strukturierten Stelle.";
+}
+
+const defaultUp = [0, 1, 0];
+
+export function isFloor(plane, camera, up = defaultUp) {
+  if (plane?.alignment !== "HorizontalUpward" || !(plane.polygon?.length >= 3)) return false;
+  const [nx, ny, nz] = plane.normal;
+  const [x, y, z] = plane.center;
+  // The tracking origin can be tilted. Use the measured vertical and perpendicular clearance.
+  return nx * up[0] + ny * up[1] + nz * up[2] >= 0.96 &&
+    (camera[0] - x) * nx + (camera[1] - y) * ny + (camera[2] - z) * nz >= 0.35;
+}
+
 // Require the SDK's mapped boundary. Its raycast also hits the plane beyond that boundary.
-export function selectFloorHit(hits, planes, cameraHeight, containsPoint) {
+export function selectFloorHit(hits, planes, camera, containsPoint, up) {
   return hits.find((hit) => {
     const plane = planes.get(hit.anchorId);
     return hit.kind === "plane" &&
-      plane?.alignment === "HorizontalUpward" &&
-      hit.normal[1] >= 0.96 &&
-      cameraHeight - hit.position[1] >= 0.35 &&
-      plane.polygon?.length >= 3 &&
+      isFloor(plane, camera, up) &&
       containsPoint(plane, hit.position);
   });
 }

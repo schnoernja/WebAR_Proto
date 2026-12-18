@@ -1,6 +1,6 @@
 import { selectScenarios } from "./config.js";
-import { createPlacementGate, selectFloorHit } from "./placement.js";
-import { requestMotionPermission, SDK_URL, TRACKER_OPTIONS } from "./camera-preview.js";
+import { createPlacementGate, getScanHint, isFloor, selectFloorHit } from "./placement.js";
+import { deviceUp, requestMotionPermission, screenAngle, SDK_URL, TRACKER_OPTIONS, useViroFrameCounter } from "./camera-preview.js";
 
 const siteConfigUrl = new URL("../../public/sites/klimawocheFHE.json", import.meta.url);
 const frontendBase = new URL("../../", siteConfigUrl);
@@ -19,14 +19,15 @@ const frameInterval = 1000 / 30;
 let session;
 let view;
 let scenario;
-let containsPoint;
-let cameraYaw;
+let placementMath;
+let deviceVertical;
+let anchorRotation;
 let frame;
 let nextUpdateAt = 0;
 let planes = new Map();
 let tinyFrame;
+let scanHint = "Warte auf das erste Trackingbild …";
 let trackingAt = -Infinity;
-let yaw = 0;
 let stopped = false;
 let modelReady = false;
 
@@ -38,6 +39,30 @@ function cameraPose() {
   return usesViro ? session.cameraPose : tinyFrame?.cameraPose;
 }
 
+function recordVertical(event) {
+  deviceVertical = deviceUp(event) ?? deviceVertical;
+}
+
+function worldUp(pose) {
+  return placementMath.worldUp(pose.quaternion, deviceVertical, screenAngle());
+}
+
+function updateScanHint(detail) {
+  const tracking = Number.isFinite(trackingAt);
+  let hasFloor = false;
+  if (tracking) {
+    const pose = cameraPose();
+    const up = worldUp(pose);
+    for (const plane of planes.values()) {
+      if (isFloor(plane, pose.position, up)) {
+        hasFloor = true;
+        break;
+      }
+    }
+  }
+  scanHint = getScanHint({ reason: detail?.reason, confidence: detail?.confidence, tracking, hasFloor });
+}
+
 function currentFloorHit(now) {
   const pose = cameraPose();
   if (now - trackingAt > 250 || !pose) return undefined;
@@ -45,7 +70,7 @@ function currentFloorHit(now) {
   const height = canvas.clientHeight;
   if (!width || !height) return undefined;
   const hits = usesViro ? session.hitTest(width / 2, height / 2, width, height) : tinyFrame.hits;
-  return selectFloorHit(hits, planes, pose.position[1], containsPoint);
+  return selectFloorHit(hits, planes, pose.position, placementMath.containsPoint, worldUp(pose));
 }
 
 function update(now) {
@@ -55,16 +80,16 @@ function update(now) {
 
   const tracking = now - trackingAt <= 250;
   if (gate.anchor) {
-    view.setAnchor(undefined, yaw, tracking && modelReady);
+    view.setAnchor(undefined, anchorRotation, tracking && modelReady);
     if (modelReady) {
       showStatus(tracking ? "" : "Tracking unterbrochen. Richte die Kamera wieder auf die platzierte Stelle.");
     }
   } else {
     const hit = currentFloorHit(now);
     const ready = gate.update(hit, now);
-    view.showReticle(hit?.position, ready);
+    view.showReticle(hit, ready);
     placeButton.disabled = !ready;
-    showStatus(ready ? "Tippe auf den grünen Kreis." : "Schwenke die Kamera langsam über den Boden.");
+    showStatus(ready ? "Tippe auf den grünen Kreis." : hit ? "Halte das Handy kurz ruhig." : scanHint);
   }
   view.render();
 }
@@ -73,10 +98,11 @@ async function place() {
   if (placeButton.disabled || gate.anchor) return;
   // Recheck the latest hit at tap time. An expired or moved target cannot be placed.
   const now = performance.now();
-  if (!gate.update(currentFloorHit(now), now)) return;
+  const hit = currentFloorHit(now);
+  if (!gate.update(hit, now)) return;
   const anchor = gate.place();
-  yaw = cameraYaw(cameraPose().quaternion);
-  view.setAnchor(anchor, yaw, modelReady);
+  anchorRotation = placementMath.anchorRotation(cameraPose().quaternion, hit.normal);
+  view.setAnchor(anchor, anchorRotation, modelReady);
   view.showReticle();
   placeButton.hidden = true;
   resetButton.hidden = false;
@@ -96,6 +122,7 @@ async function place() {
 
 function stop() {
   stopped = true;
+  window.removeEventListener("deviceorientation", recordVertical);
   cancelAnimationFrame(frame);
   session?.stop();
   session = undefined;
@@ -120,7 +147,7 @@ canvas.addEventListener("click", (event) => {
 placeButton.addEventListener("click", place);
 resetButton.addEventListener("click", () => {
   gate.reset();
-  view.setAnchor(undefined, yaw, false);
+  view.setAnchor(undefined, anchorRotation, false);
   resetButton.hidden = true;
   placeButton.hidden = false;
   placeButton.disabled = true;
@@ -129,7 +156,17 @@ stopButton.addEventListener("click", () => {
   stop();
   window.location.reload();
 });
+function endBackgroundSession() {
+  showError(new Error("Der AR-Test wurde im Hintergrund beendet und die Kamera freigegeben."));
+}
+
 window.addEventListener("pagehide", stop);
+// Firefox can keep the rear camera reserved when a second test tab takes focus.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || stopped || !session) return;
+  if (frame === undefined && !document.querySelector("video")?.srcObject?.active) return;
+  endBackgroundSession();
+});
 
 async function initialize() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
@@ -161,7 +198,7 @@ async function initialize() {
         import("./renderers.js")
       ]);
       if (stopped) return;
-      ({ containsPoint, cameraYaw } = renderers.createPlacementMath());
+      placementMath = renderers.createPlacementMath();
       canvas.hidden = false;
       const activeView = usesViro
         ? await renderers.createViroView(backend, canvas)
@@ -173,6 +210,7 @@ async function initialize() {
       view = activeView;
       showStatus("Kamera und Tracking werden gestartet …");
       if (usesViro) {
+        window.addEventListener("deviceorientation", recordVertical);
         session = new backend.ViroArSession({
           sceneApi: view.sceneApi,
           ...TRACKER_OPTIONS,
@@ -184,16 +222,20 @@ async function initialize() {
           onStatus: (state, _quality, detail) => {
             trackingAt = state === backend.ViroTrackingState.Normal && detail?.confidence === backend.PoseConfidence.Full
               ? performance.now() : -Infinity;
+            updateScanHint(detail);
           }
         });
+        useViroFrameCounter(session);
       } else {
         session = backend.createTinyvioSession({
           onCalibration: view.setIntrinsics,
           onFrame: (data) => {
+            deviceVertical = data.up;
             tinyFrame = renderers.projectTinyvioFrame(data);
             planes = tinyFrame.planes;
             trackingAt = tinyFrame.cameraPose ? data.time : -Infinity;
             if (tinyFrame.cameraPose) view.setCameraPose(tinyFrame.cameraPose);
+            updateScanHint(data);
           },
           onError: showError
         });
@@ -202,6 +244,10 @@ async function initialize() {
       await activeSession.start();
       if (stopped) {
         activeSession.stop();
+        return;
+      }
+      if (document.hidden) {
+        endBackgroundSession();
         return;
       }
       scenario = scenarios.find(({ id }) => id === scenarioInput.value);

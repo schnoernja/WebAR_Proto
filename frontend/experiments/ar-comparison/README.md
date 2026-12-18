@@ -41,9 +41,10 @@ Auf dem Android-Handy `http://127.0.0.1:5173` öffnen und den Testpfad anhängen
 Die Testpfade lauten `/experiments/ar-comparison/reactvision.html` und `/experiments/ar-comparison/tinyvio.html`. ReactVision und tinyvio werden über das CDN geladen und brauchen keinen Lizenzschlüssel.
 
 1. Szenario A wählen, den AR-Test starten und Kamera- sowie gegebenenfalls Bewegungssensor-Zugriff erlauben.
-2. Die Kamera langsam über einen Boden mit sichtbarer Struktur schwenken. Der Kreis erscheint nur innerhalb der vom Tracker gemeldeten Kontur einer aufwärts gerichteten horizontalen Fläche unterhalb der Kamera. Bei hinreichend ruhiger Position wird er grün.
+2. Einen Boden mit sichtbarer Struktur anvisieren und das Handy langsam seitlich bewegen. Drehen auf der Stelle reicht für die Tiefenschätzung nicht aus. Der Kreis erscheint innerhalb der erfassten Kontur einer nach oben gerichteten Fläche mindestens 35 cm unter der Kamera. Bei hinreichend ruhiger Position wird er grün.
 3. Auf den Kreis oder auf **Hier platzieren** tippen. Dieser Tipp speichert die Position als Ursprung im lokalen Koordinatensystem und startet das Laden des 3D-Modells. Weitere Treffer verschieben die platzierte Szene nicht.
 4. Seitwärts gehen, kurz vom Anker wegschauen und zurückblicken. Höhe, Zittern und Versatz getrennt bewerten. **Neu platzieren** löscht den Anker.
+5. Vor dem Wechsel zur anderen Testseite auf **Beenden** tippen. Beim Wechsel in den Hintergrund beendet die Testseite ebenfalls die laufende Sitzung und gibt die Kamera frei. Der Anker geht dabei verloren.
 
 Die Testseiten verlangen metrisches Tracking und eine vom Tracker gelieferte Flächenkontur. Der Tracker klassifiziert die Fläche geometrisch. Ob sie tatsächlich der Boden ist, entscheidet der Nutzer durch das Anvisieren und Bestätigen. Der Anker gilt für die laufende Sitzung.
 

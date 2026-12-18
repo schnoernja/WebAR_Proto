@@ -1,7 +1,6 @@
-import { TRACKER_OPTIONS } from "./camera-preview.js";
+import { deviceUp, screenAngle, TRACKER_OPTIONS } from "./camera-preview.js";
 
 const radians = Math.PI / 180;
-const screenAngle = () => window.screen.orientation?.angle ?? window.orientation ?? 0;
 
 export function createTinyvioSession({ onCalibration, onFrame, onError }) {
   const { feedWidth, feedHeight, captureWidth, captureHeight } = TRACKER_OPTIONS;
@@ -33,11 +32,8 @@ export function createTinyvioSession({ onCalibration, onFrame, onError }) {
       x * radians, y * radians, z * radians]);
   }
 
-  function recordUp({ beta, gamma }) {
-    if (!Number.isFinite(beta) || !Number.isFinite(gamma)) return;
-    const b = beta * radians;
-    const g = gamma * radians;
-    up = [-Math.cos(b) * Math.sin(g), Math.sin(b), Math.cos(b) * Math.cos(g)];
+  function recordUp(event) {
+    up = deviceUp(event) ?? up;
   }
 
   function stop() {
