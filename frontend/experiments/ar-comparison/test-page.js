@@ -1,6 +1,6 @@
 import { selectScenarios } from "./config.js";
-import { createPlacementGate, createViroPlacementGate, getScanHint, isFloor, selectFloorHit } from "./placement.js";
-import { deviceUp, requestMotionPermission, screenAngle, SDK_URL, TRACKER_OPTIONS, useViroFrameCounter } from "./camera-preview.js";
+import { createPlacementGate, createViroPlacementGate, createViroVisibility, getScanHint, isFloor, selectFloorHit } from "./placement.js";
+import { correctViroGyro, deviceUp, requestMotionPermission, screenAngle, SDK_URL, TRACKER_OPTIONS, useViroFrameCounter } from "./camera-preview.js";
 
 const siteConfigUrl = new URL("../../public/sites/klimawocheFHE.json", import.meta.url);
 const frontendBase = new URL("../../", siteConfigUrl);
@@ -22,6 +22,7 @@ let scenario;
 let placementMath;
 let deviceVertical;
 let anchorRotation;
+let viroVisibility;
 let frame;
 let nextUpdateAt = 0;
 let planes = new Map();
@@ -70,7 +71,7 @@ function currentFloorHit(now) {
   const height = canvas.clientHeight;
   if (!width || !height) return undefined;
   const hits = usesViro ? session.hitTest(width / 2, height / 2, width, height) : tinyFrame.hits;
-  return selectFloorHit(hits, planes, pose.position, placementMath.containsPoint, worldUp(pose));
+  return selectFloorHit(hits, planes, pose.position, placementMath.containsPoint, worldUp(pose), gate.target?.anchorId);
 }
 
 function update(now) {
@@ -78,16 +79,19 @@ function update(now) {
   if (now < nextUpdateAt - 1) return;
   nextUpdateAt = now + frameInterval;
 
-  const tracking = now - trackingAt <= 250;
   if (gate.anchor) {
+    const tracking = usesViro ? viroVisibility.visible(now) : now - trackingAt <= 250;
     view.setAnchor(undefined, anchorRotation, tracking && modelReady);
     if (modelReady) {
-      showStatus(tracking ? "" : "Tracking unterbrochen. Richte die Kamera wieder auf die platzierte Stelle.");
+      const lost = usesViro
+        ? "Tracking unterbrochen. Zeige langsam wieder auf einen bereits erfassten Bereich."
+        : "Tracking unterbrochen. Richte die Kamera wieder auf die platzierte Stelle.";
+      showStatus(tracking ? "" : lost);
     }
   } else {
     const hit = currentFloorHit(now);
-    const ready = gate.update(hit, usesViro ? trackingAt : now);
-    view.showReticle(gate.target ?? hit, ready);
+    const ready = gate.update(hit, usesViro ? trackingAt : now, now);
+    view.showReticle(usesViro ? gate.target : hit, ready);
     placeButton.disabled = !ready;
     showStatus(ready ? "Tippe auf den grünen Kreis." : hit ? "Halte das Handy kurz ruhig." : scanHint);
   }
@@ -99,7 +103,7 @@ async function place() {
   // Recheck the latest hit at tap time. An expired or moved target cannot be placed.
   const now = performance.now();
   const hit = currentFloorHit(now);
-  if (!gate.update(hit, usesViro ? trackingAt : now)) return;
+  if (!gate.update(hit, usesViro ? trackingAt : now, now)) return;
   const anchor = gate.place();
   anchorRotation = placementMath.anchorRotation(cameraPose().quaternion, (gate.target ?? hit).normal);
   view.setAnchor(anchor, anchorRotation, modelReady);
@@ -147,6 +151,7 @@ canvas.addEventListener("click", (event) => {
 placeButton.addEventListener("click", place);
 resetButton.addEventListener("click", () => {
   gate.reset();
+  if (usesViro) trackingAt = -Infinity;
   view.setAnchor(undefined, anchorRotation, false);
   resetButton.hidden = true;
   placeButton.hidden = false;
@@ -210,6 +215,7 @@ async function initialize() {
       view = activeView;
       showStatus("Kamera und Tracking werden gestartet …");
       if (usesViro) {
+        viroVisibility = createViroVisibility(backend.PoseConfidence);
         window.addEventListener("deviceorientation", recordVertical);
         session = new backend.ViroArSession({
           sceneApi: view.sceneApi,
@@ -221,8 +227,11 @@ async function initialize() {
           hideContentWhenLost: false,
           onAnchorsUpdated: (anchors) => { planes = new Map(anchors.map((plane) => [plane.id, plane])); },
           onStatus: (state, _quality, detail) => {
+            const now = performance.now();
+            viroVisibility.update(detail?.confidence, now);
+            if (gate.anchor) return;
             trackingAt = state === backend.ViroTrackingState.Normal && detail?.confidence === backend.PoseConfidence.Full
-              ? performance.now() : -Infinity;
+              ? now : -Infinity;
             updateScanHint(detail);
           }
         });
@@ -247,6 +256,7 @@ async function initialize() {
         activeSession.stop();
         return;
       }
+      if (usesViro) correctViroGyro(activeSession);
       if (document.hidden) {
         endBackgroundSession();
         return;

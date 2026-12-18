@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Euler, Quaternion, Vector3 } from "three";
-import { deviceUp, useViroFrameCounter } from "../experiments/ar-comparison/camera-preview.js";
+import { correctViroGyro, deviceUp, useViroFrameCounter } from "../experiments/ar-comparison/camera-preview.js";
 import { createPlacementMath, createViroView, projectTinyvioFrame } from "../experiments/ar-comparison/renderers.js";
-import { createViroPlacementGate, getScanHint, selectFloorHit } from "../experiments/ar-comparison/placement.js";
+import { createViroPlacementGate, createViroVisibility, getScanHint, selectFloorHit } from "../experiments/ar-comparison/placement.js";
 
 test("Viro misst vor der Verankerung und verwendet Bogenmaß für Kreis, Anker und Modell", async () => {
   const nodes = [];
@@ -78,6 +78,81 @@ test("ReactVision sperrt den Tipp nach einem Sprung der Höhe oder der Flächena
     assert.equal(gate.update(hit, 360), true);
     assert.equal(gate.update({ ...hit, ...jump }, 390), false);
     assert.equal(gate.place(), undefined);
+  }
+});
+
+test("ReactVision überbrückt fehlende Bodentreffer und verwirft einzelne Tiefensprünge ohne Platzierung", () => {
+  const gate = createViroPlacementGate();
+  const hit = { anchorId: "floor", position: [0, 0, -2], normal: [0, 1, 0] };
+  for (let i = 0; i <= 10; i++) gate.update(hit, i * 30);
+  assert.equal(gate.update(undefined, -Infinity, 330), false);
+  assert.deepEqual(gate.target.position, hit.position);
+  assert.equal(gate.place(), undefined);
+  assert.equal(gate.update(hit, 360), true);
+  const far = { ...hit, position: [0, 0, -5] };
+  assert.equal(gate.update(far, 390), false);
+  assert.deepEqual(gate.target.position, hit.position);
+  assert.equal(gate.place(), undefined);
+  assert.equal(gate.update(hit, 420), true);
+  gate.update(undefined, 420, 630);
+  assert.equal(gate.target, undefined);
+  assert.equal(gate.update(far, 660), false);
+  for (let i = 1; i <= 10; i++) gate.update(far, 660 + i * 30);
+  assert.deepEqual(gate.place(), far.position);
+});
+
+test("Bei überlappenden Flächen bleibt der Kreis auf dem erfassten Boden, solange der Punkt darin liegt", () => {
+  const normal = [0, 1, 0];
+  const camera = [0, 1.5, 0];
+  const plane = { alignment: "HorizontalUpward", normal, center: [0, 0, -2], polygon: [[-1, -1], [1, -1], [1, 1], [-1, 1]] };
+  const planes = new Map([["floor", plane], ["near", { ...plane, center: [0, 0.6, -1.2] }]]);
+  const hits = [...planes].reverse().map(([anchorId, p]) => ({ anchorId, kind: "plane", position: p.center, normal }));
+  const { containsPoint } = createPlacementMath();
+  assert.equal(selectFloorHit(hits, planes, camera, containsPoint, normal), hits[0]);
+  assert.equal(selectFloorHit(hits, planes, camera, containsPoint, normal, "floor"), hits[1]);
+  hits[1].position = [0, 0, -4];
+  assert.equal(selectFloorHit(hits, planes, camera, containsPoint, normal, "floor"), hits[0]);
+});
+
+test("ReactVision behält den Anker beim Wegdrehen, blendet bei echtem Verlust aus und prüft die Rückkehr", () => {
+  const confidence = { None: 0, RotationOnly: 1, PositionNoScale: 2, Full: 3 };
+  const model = createViroVisibility(confidence);
+  const frame = (type, time) => {
+    model.update(type, time);
+    return model.visible(time);
+  };
+  assert.equal(model.visible(0), false);
+  for (let i = 0; i < 10; i++) frame(confidence.Full, i * 30);
+  assert.equal(frame(confidence.RotationOnly, 310), true);
+  assert.equal(frame(confidence.RotationOnly, 460), true);
+  assert.equal(frame(confidence.RotationOnly, 540), false);
+  assert.equal(frame(confidence.Full, 570), false);
+  assert.equal(frame(confidence.Full, 600), false);
+  assert.equal(frame(confidence.Full, 630), true);
+  assert.equal(frame(confidence.None, 660), true);
+  assert.equal(frame(confidence.None, 760), false);
+  for (let i = 0; i < 5; i++) frame(confidence.Full, 800 + i * 30);
+  assert.equal(frame(confidence.PositionNoScale, 940), false);
+  assert.equal(frame(confidence.RotationOnly, 950), false);
+  for (let i = 0; i < 5; i++) frame(confidence.Full, 1000 + i * 30);
+  // A blocking GLB upload stalls both the renderer and tracker. The next
+  // complete frame is usable if there was no intervening tracking loss.
+  assert.equal(frame(confidence.Full, 2400), true);
+  assert.equal(model.visible(2700), false);
+  assert.equal(frame(confidence.Full, 2720), false);
+});
+
+test("Nur Firefox für Android liefert die Drehachsen in der von Viro auf Android vertauschten Reihenfolge", () => {
+  for (const [ua, expected] of [
+    ["Mozilla/5.0 (Android 15; Mobile; rv:145.0) Gecko/145.0 Firefox/145.0", [1, 2, 3]],
+    ["Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/145.0", [2, 3, 1]],
+    ["Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 FxiOS/145.0", [2, 3, 1]]
+  ]) {
+    const calls = [];
+    const engine = { feedImu(...args) { calls.push(args); } };
+    correctViroGyro({ engine }, ua);
+    engine.feedImu(0, 4, 5, 6, 2, 3, 1);
+    assert.deepEqual(calls, [[0, 4, 5, 6, ...expected]]);
   }
 });
 

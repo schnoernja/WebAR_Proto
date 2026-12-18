@@ -31,21 +31,66 @@ export function isFloor(plane, camera, up = defaultUp) {
 }
 
 // Require the SDK's mapped boundary. Its raycast also hits the plane beyond that boundary.
-export function selectFloorHit(hits, planes, camera, containsPoint, up) {
-  return hits.find((hit) => {
+export function selectFloorHit(hits, planes, camera, containsPoint, up, preferredId) {
+  let nearest;
+  for (const hit of hits) {
     const plane = planes.get(hit.anchorId);
-    return hit.kind === "plane" &&
-      isFloor(plane, camera, up) &&
-      containsPoint(plane, hit.position);
-  });
+    if (hit.kind !== "plane" || !isFloor(plane, camera, up) || !containsPoint(plane, hit.position)) continue;
+    if (preferredId === undefined || hit.anchorId === preferredId) return hit;
+    nearest ??= hit;
+  }
+  return nearest;
+}
+
+// Viro keeps updating rotation during RotationOnly. Without any pose it freezes
+// the camera, so tolerate fewer missing frames. Never draw at an unknown scale.
+export function createViroVisibility(confidence) {
+  let lastPosition = -Infinity;
+  let lastRotation = -Infinity;
+  let frozen = false;
+  let consecutive = 0;
+  let visible = false;
+
+  function current(now) {
+    return now - lastPosition <= 250 && (!frozen || now - lastRotation <= 100);
+  }
+
+  function hide() {
+    visible = false;
+    consecutive = 0;
+  }
+
+  return {
+    update(value, now) {
+      // Uploading the model can block both loops. A fresh, complete pose after
+      // that pause is usable if neither loop observed an actual loss.
+      if (value === confidence.PositionNoScale || (value !== confidence.Full && !current(now))) hide();
+      frozen = value !== confidence.Full && value !== confidence.RotationOnly;
+      if (value === confidence.Full) {
+        lastPosition = lastRotation = now;
+        // A single good frame during relocalisation should not flash the model.
+        if (++consecutive >= 3) visible = true;
+      } else {
+        consecutive = 0;
+        if (value === confidence.RotationOnly) lastRotation = now;
+      }
+    },
+    visible(now) {
+      if (!current(now)) hide();
+      return visible;
+    }
+  };
 }
 
 // A Viro camera update may be displayed more than once. Only fresh poses
 // contribute to the contact point and the normal frozen at the tap.
 export function createViroPlacementGate() {
   const minAlignment = Math.cos(4 * Math.PI / 180);
+  // As in the WebXR view, bridge six missed display frames at our 30 Hz.
+  const graceMs = 6 * 1000 / 30;
   let first;
   let target;
+  let pending;
   let since;
   let last;
   let count;
@@ -53,30 +98,42 @@ export function createViroPlacementGate() {
   let anchor;
 
   function reset() {
-    first = target = anchor = undefined;
+    first = target = pending = anchor = undefined;
     ready = false;
   }
 
-  function moved(hit) {
-    const [nx, ny, nz] = first.normal;
+  function moved(hit, reference, distance = 0.08) {
+    const [nx, ny, nz] = reference.normal;
     const [x, y, z] = hit.position;
-    const dx = x - first.position[0];
-    const dy = y - first.position[1];
-    const dz = z - first.position[2];
-    return hit.anchorId !== first.anchorId ||
+    const dx = x - reference.position[0];
+    const dy = y - reference.position[1];
+    const dz = z - reference.position[2];
+    return hit.anchorId !== reference.anchorId ||
       Math.abs(dx * nx + dy * ny + dz * nz) > 0.03 ||
-      Math.hypot(dx, dy, dz) > 0.08 ||
+      Math.hypot(dx, dy, dz) > distance ||
       nx * hit.normal[0] + ny * hit.normal[1] + nz * hit.normal[2] < minAlignment;
   }
 
   return {
-    update(hit, sampleTime) {
+    update(hit, sampleTime, now = sampleTime) {
       if (anchor) return false;
-      if (!hit || !Number.isFinite(sampleTime)) {
-        reset();
+      if (first && (!Number.isFinite(now) || now - last > graceMs)) reset();
+      if (!hit || !Number.isFinite(sampleTime) || now - sampleTime > graceMs) {
+        ready = false;
+        pending = undefined;
         return false;
       }
-      if (!first || sampleTime < last || sampleTime - last > 250 || moved(hit)) {
+      if (!first || sampleTime < last || moved(hit, first)) {
+        // A lone hit on a different surface can be metres nearer or farther.
+        // Require independent confirmation before moving the displayed ring.
+        if (first && sampleTime >= last && moved(hit, target, 0.32)) {
+          ready = false;
+          if (!pending || moved(hit, pending.hit, 0.32)) {
+            pending = { hit, sampleTime };
+            return false;
+          }
+          if (sampleTime <= pending.sampleTime) return false;
+        }
         first = hit;
         target = { ...hit, position: [...hit.position], normal: [...hit.normal] };
         since = last = sampleTime;
@@ -95,6 +152,7 @@ export function createViroPlacementGate() {
         for (let i = 0; i < 3; i++) normal[i] /= length;
         ready = count >= 6 && last - since >= 300;
       }
+      pending = undefined;
       return ready;
     },
     place() {
